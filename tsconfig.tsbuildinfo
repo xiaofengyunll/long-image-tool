@@ -1,0 +1,1 @@
+{"root":["./src/env.d.ts","./src/main.ts","./src/stores/workspace.ts","./src/types/workspace.ts","./src/app.vue","./src/components/helloworld.vue"],"errors":true,"version":"5.9.3"}
