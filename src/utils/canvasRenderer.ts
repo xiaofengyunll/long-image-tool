@@ -2,6 +2,7 @@ import type { ImageLayout, LayoutRect, LongImageLayout, WorkspaceSettings } from
 
 export interface RenderLongImageOptions {
   batchSize?: number
+  pixelRatio?: number
   signal?: AbortSignal
   onProgress?: (percent: number, message: string) => void
 }
@@ -17,6 +18,7 @@ export async function renderLongImageToCanvas(
 ) {
   const width = Math.max(1, Math.ceil(layout.width))
   const height = Math.max(1, Math.ceil(layout.height))
+  const pixelRatio = normalizePixelRatio(options.pixelRatio)
   const context = canvas.getContext('2d')
 
   if (!context) {
@@ -24,8 +26,9 @@ export async function renderLongImageToCanvas(
   }
 
   assertNotAborted(options.signal)
-  canvas.width = width
-  canvas.height = height
+  canvas.width = Math.max(1, Math.ceil(width * pixelRatio))
+  canvas.height = Math.max(1, Math.ceil(height * pixelRatio))
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
   context.clearRect(0, 0, width, height)
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
@@ -70,6 +73,8 @@ export async function renderLongImageToCanvas(
         }
       }
     }
+
+    drawModuleBorder(context, moduleLayout.rect, settings)
   }
 
   options.onProgress?.(84, '正在绘制尾部模板')
@@ -98,6 +103,35 @@ function drawRoundedFill(context: CanvasRenderingContext2D, rect: LayoutRect, ra
   roundedRect(context, rect, radius)
   context.fill()
   context.restore()
+}
+
+function drawModuleBorder(context: CanvasRenderingContext2D, rect: LayoutRect, settings: WorkspaceSettings) {
+  if (!settings.moduleBorderEnabled || settings.moduleBorderStyle === 'none' || settings.moduleBorderWidth <= 0) {
+    return
+  }
+
+  const borderWidth = settings.moduleBorderWidth
+  const borderRect = insetRect(rect, borderWidth / 2)
+
+  context.save()
+  context.strokeStyle = settings.moduleBorderColor
+  context.lineWidth = borderWidth
+  context.setLineDash(getBorderLineDash(settings.moduleBorderStyle, borderWidth))
+  roundedRect(context, borderRect, Math.max(0, settings.moduleRadius - borderWidth / 2))
+  context.stroke()
+  context.restore()
+}
+
+function getBorderLineDash(style: WorkspaceSettings['moduleBorderStyle'], borderWidth: number) {
+  if (style === 'dashed') {
+    return [borderWidth * 6, borderWidth * 3]
+  }
+
+  if (style === 'dotted') {
+    return [borderWidth, borderWidth * 2]
+  }
+
+  return []
 }
 
 async function drawGridImage(context: CanvasRenderingContext2D, imageLayout: ImageLayout, signal?: AbortSignal) {
@@ -178,6 +212,15 @@ function roundedRect(context: CanvasRenderingContext2D, rect: LayoutRect, radius
   context.closePath()
 }
 
+function insetRect(rect: LayoutRect, inset: number): LayoutRect {
+  return {
+    x: rect.x + inset,
+    y: rect.y + inset,
+    width: Math.max(0, rect.width - inset * 2),
+    height: Math.max(0, rect.height - inset * 2),
+  }
+}
+
 function loadCanvasImage(src: string, signal?: AbortSignal) {
   assertNotAborted(signal)
   const cachedImage = imageCache.get(src)
@@ -222,4 +265,8 @@ function assertNotAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new DOMException('Canvas render aborted', 'AbortError')
   }
+}
+
+function normalizePixelRatio(pixelRatio = 1) {
+  return Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1
 }

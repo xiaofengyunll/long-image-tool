@@ -26,10 +26,12 @@ const DECORATION_INSET = 8
 export function computeCanvasWidth(settings: WorkspaceSettings) {
   const columns = normalizeColumns(settings.columns)
   const imageGap = normalizeNumber(settings.imageGap)
+  const moduleBorderWidth = getEffectiveModuleBorderWidth(settings)
 
   return (
     normalizeNumber(settings.padding.left) +
     normalizeNumber(settings.padding.right) +
+    moduleBorderWidth * 2 +
     normalizeNumber(settings.modulePadding.left) +
     normalizeNumber(settings.modulePadding.right) +
     columns * normalizeNumber(settings.imageWidth) +
@@ -46,24 +48,13 @@ export function computeLongImageLayout({
 }: ComputeLongImageLayoutInput): LongImageLayout {
   const width = computeCanvasWidth(settings)
   const header = computeTemplateLayout('header', headerImage, width, 0)
-  const footerHeight = footerImage ? scaleHeight(footerImage.width, footerImage.height, width) : 0
-  const bodyStartY = header?.rect.height ?? 0
+  const hasModules = modules.length > 0
+  const bodyStartY =
+    (header?.rect.height ?? 0) + (header && hasModules ? normalizeNumber(settings.headerModuleGap) : 0)
   const bodyLayout = computeBodyLayout(settings, modules, decorationImage, width, bodyStartY)
-  const footerY = bodyLayout.nextY
-  const footer = footerImage
-    ? ({
-        type: 'footer',
-        image: footerImage,
-        rect: {
-          x: 0,
-          y: footerY,
-          width,
-          height: footerHeight,
-        },
-        scale: width / footerImage.width,
-      } satisfies TemplateImageLayout)
-    : null
-  const height = footer ? footer.rect.y + footer.rect.height : footerY
+  const footerAreaY = bodyLayout.nextY + (footerImage && hasModules ? normalizeNumber(settings.moduleFooterGap) : 0)
+  const footer = computeFooterLayout(footerImage, width, footerAreaY, settings.footerPadding)
+  const height = footer ? footer.rect.y + footer.rect.height + normalizeNumber(settings.footerPadding.bottom) : footerAreaY
   const imageCount = modules.reduce((total, moduleItem) => total + moduleItem.images.length, 0)
 
   return {
@@ -115,6 +106,34 @@ function computeTemplateLayout(
   }
 }
 
+function computeFooterLayout(
+  image: TemplateImage | null,
+  width: number,
+  y: number,
+  padding: WorkspaceSettings['footerPadding'],
+): TemplateImageLayout | null {
+  if (!image) {
+    return null
+  }
+
+  const left = Math.min(normalizeNumber(padding.left), Math.max(0, width - 1))
+  const right = Math.min(normalizeNumber(padding.right), Math.max(0, width - left - 1))
+  const availableWidth = Math.max(1, width - left - right)
+  const imageHeight = scaleHeight(image.width, image.height, availableWidth)
+
+  return {
+    type: 'footer',
+    image,
+    rect: {
+      x: left,
+      y: y + normalizeNumber(padding.top),
+      width: availableWidth,
+      height: imageHeight,
+    },
+    scale: image.width > 0 ? availableWidth / image.width : 0,
+  }
+}
+
 function computeBodyLayout(
   settings: WorkspaceSettings,
   modules: ModuleItem[],
@@ -125,11 +144,9 @@ function computeBodyLayout(
   const moduleLayouts: ModuleLayout[] = []
   const pageLeft = normalizeNumber(settings.padding.left)
   const pageRight = normalizeNumber(settings.padding.right)
-  const bodyTop = normalizeNumber(settings.padding.top)
-  const bodyBottom = normalizeNumber(settings.padding.bottom)
   const moduleGap = normalizeNumber(settings.moduleGap)
   const moduleWidth = canvasWidth - pageLeft - pageRight
-  let cursorY = startY + bodyTop
+  let cursorY = startY
 
   for (const [moduleIndex, moduleItem] of modules.entries()) {
     if (moduleIndex > 0) {
@@ -148,7 +165,7 @@ function computeBodyLayout(
 
   return {
     modules: moduleLayouts,
-    nextY: cursorY + bodyBottom,
+    nextY: cursorY,
   }
 }
 
@@ -160,9 +177,16 @@ function computeModuleLayout(
 ): ModuleLayout {
   const padding = settings.modulePadding
   const imageGap = normalizeNumber(settings.imageGap)
-  const contentX = baseRect.x + normalizeNumber(padding.left)
-  const contentY = baseRect.y + normalizeNumber(padding.top)
-  const contentWidth = Math.max(0, baseRect.width - normalizeNumber(padding.left) - normalizeNumber(padding.right))
+  const moduleBorderWidth = getEffectiveModuleBorderWidth(settings)
+  const contentX = baseRect.x + moduleBorderWidth + normalizeNumber(padding.left)
+  const contentY = baseRect.y + moduleBorderWidth + normalizeNumber(padding.top)
+  const contentWidth = Math.max(
+    0,
+    baseRect.width -
+      moduleBorderWidth * 2 -
+      normalizeNumber(padding.left) -
+      normalizeNumber(padding.right),
+  )
   const titleHeight = normalizeNumber(settings.titleHeight)
   const titleRect = {
     x: contentX,
@@ -182,7 +206,11 @@ function computeModuleLayout(
   const contentHeight = titleHeight + (rows.length > 0 ? imageGap + imageGridHeight : 0)
   const rect = {
     ...baseRect,
-    height: normalizeNumber(padding.top) + contentHeight + normalizeNumber(padding.bottom),
+    height:
+      moduleBorderWidth * 2 +
+      normalizeNumber(padding.top) +
+      contentHeight +
+      normalizeNumber(padding.bottom),
   }
   const contentRect = {
     x: contentX,
@@ -321,9 +349,16 @@ function insetRect(rect: LayoutRect): LayoutRect {
   }
 }
 
-function getRowCropRatio(rowCropRatios: Record<string, number>, rowNumber: number) {
-  const value = rowCropRatios[String(rowNumber)]
-  return Number.isFinite(value) && value > 0 ? value : null
+function getRowCropRatio(rowCropRatios: WorkspaceSettings['rowCropRatios'], rowNumber: number) {
+  let value: number | null = null
+
+  for (const rule of rowCropRatios) {
+    if (rule.row === rowNumber && Number.isFinite(rule.ratio) && rule.ratio >= 0.1 && rule.ratio <= 3) {
+      value = rule.ratio
+    }
+  }
+
+  return value
 }
 
 function scaleHeight(sourceWidth: number, sourceHeight: number, targetWidth: number) {
@@ -336,6 +371,12 @@ function scaleHeight(sourceWidth: number, sourceHeight: number, targetWidth: num
 
 function normalizeColumns(columns: number) {
   return Math.max(MIN_COLUMNS, Math.floor(normalizeNumber(columns)))
+}
+
+function getEffectiveModuleBorderWidth(settings: WorkspaceSettings) {
+  return settings.moduleBorderEnabled && settings.moduleBorderStyle !== 'none'
+    ? normalizeNumber(settings.moduleBorderWidth)
+    : 0
 }
 
 function normalizeNumber(value: number) {

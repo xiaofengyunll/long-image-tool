@@ -5,20 +5,23 @@ import {
   ArrowDown,
   ArrowUp,
   Box,
+  Delete,
   Download,
   FolderOpened,
   Histogram,
   MagicStick,
   Picture,
+  Plus,
   Refresh,
   Setting,
   UploadFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useWorkspaceStore } from './stores/workspace'
-import { assessCanvasExportRisk, exportCanvasToFile } from './utils/canvasExport'
+import { assessCanvasExportRisk, exportCanvasToFile, resolveHighQualityExportPixelRatio } from './utils/canvasExport'
 import { renderLongImageToCanvas } from './utils/canvasRenderer'
-import type { ImportSlot } from './types/workspace'
+import { BUILT_IN_TITLE_FONT_FAMILIES } from './types/workspace'
+import type { ImportSlot, RowCropRatioRule } from './types/workspace'
 
 const store = useWorkspaceStore()
 const {
@@ -67,9 +70,9 @@ const importCards: Array<{
   },
   {
     slot: 'assetsArchive',
-    title: '素材 ZIP',
-    description: '支持 ZIP，其他格式会提示转换',
-    accept: '.zip,.7z,.rar,.tar,.gz,.tgz,application/zip',
+    title: '素材压缩包',
+    description: '支持 ZIP、TAR、RAR、7Z',
+    accept: '.zip,.7z,.rar,.tar,.tar.gz,.tgz,application/zip',
   },
   {
     slot: 'config',
@@ -84,7 +87,15 @@ const appliedFormatLabel = computed(() => appliedSettings.value.exportFormat.toU
 const estimatedMegaPixels = computed(() =>
   assetStats.value ? (assetStats.value.estimatedPixels / 1_000_000).toFixed(2) : '0.00',
 )
-const rowCropRatioText = ref(formatRowCropRatios(settings.value.rowCropRatios))
+const titleFontOptions = BUILT_IN_TITLE_FONT_FAMILIES
+const moduleBorderStyleOptions = [
+  { label: '实线', value: 'solid' },
+  { label: '虚线', value: 'dashed' },
+  { label: '点线', value: 'dotted' },
+  { label: '无边框', value: 'none' },
+]
+const rowCropPanelOpen = ref(false)
+const rowCropRuleCount = computed(() => settings.value.rowCropRatios.length)
 const previewScale = ref(0.58)
 const previewCanvas = ref<HTMLCanvasElement | null>(null)
 const isExporting = ref(false)
@@ -108,14 +119,6 @@ const canvasElementStyle = computed(() => ({
 
 let activeRenderController: AbortController | null = null
 let renderSequence = 0
-
-watch(
-  () => settings.value.rowCropRatios,
-  (value) => {
-    rowCropRatioText.value = formatRowCropRatios(value)
-  },
-  { deep: true },
-)
 
 watch(
   renderSignature,
@@ -152,48 +155,6 @@ function applySettings() {
   ElMessage.success('配置已应用到 Canvas 预览')
 }
 
-function formatRowCropRatios(ratios: Record<string, number>) {
-  return Object.entries(ratios)
-    .filter(([, value]) => Number.isFinite(value) && value > 0)
-    .sort(([firstRow], [secondRow]) => Number(firstRow) - Number(secondRow))
-    .map(([row, ratio]) => `${row}:${ratio}`)
-    .join(', ')
-}
-
-function updateRowCropRatios(value: string) {
-  rowCropRatioText.value = value
-  const trimmedValue = value.trim()
-  if (!trimmedValue) {
-    settings.value.rowCropRatios = {}
-    return
-  }
-
-  const nextRatios: Record<string, number> = {}
-  const tokens = trimmedValue
-    .split(/[\n,，]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-
-  for (const token of tokens) {
-    const match = token.match(/^(\d+)\s*[:=：]\s*(\d+(?:\.\d+)?)$/)
-    if (!match) {
-      ElMessage.warning('行级裁剪比例格式示例：1:0.75, 2:0.6')
-      return
-    }
-
-    const rowNumber = Number(match[1])
-    const ratio = Number(match[2])
-    if (!Number.isInteger(rowNumber) || rowNumber < 1 || !Number.isFinite(ratio) || ratio <= 0) {
-      ElMessage.warning('行号需大于 0，裁剪比例需大于 0')
-      return
-    }
-
-    nextRatios[String(rowNumber)] = ratio
-  }
-
-  settings.value.rowCropRatios = nextRatios
-}
-
 async function renderPreview() {
   activeRenderController?.abort()
   const controller = new AbortController()
@@ -225,34 +186,91 @@ async function renderPreview() {
   }
 }
 
+function addRowCropRatioRule() {
+  const usedRows = new Set(settings.value.rowCropRatios.map((rule) => rule.row))
+  let nextRow = 1
+  while (usedRows.has(nextRow)) {
+    nextRow += 1
+  }
+
+  settings.value.rowCropRatios = normalizeRowCropRatioRules([
+    ...settings.value.rowCropRatios,
+    {
+      row: nextRow,
+      ratio: 1,
+    },
+  ])
+  rowCropPanelOpen.value = true
+}
+
+function updateRowCropRatioRule(index: number, field: keyof RowCropRatioRule, value: number | undefined) {
+  if (!Number.isFinite(value)) {
+    return
+  }
+
+  const nextRules = settings.value.rowCropRatios.map((rule, ruleIndex) => {
+    if (ruleIndex !== index) {
+      return rule
+    }
+
+    return {
+      ...rule,
+      [field]: field === 'row' ? Math.max(1, Math.floor(Number(value))) : Math.max(0.1, Math.min(3, Number(value))),
+    }
+  })
+
+  settings.value.rowCropRatios = normalizeRowCropRatioRules(nextRules)
+}
+
+function removeRowCropRatioRule(index: number) {
+  settings.value.rowCropRatios = settings.value.rowCropRatios.filter((_, ruleIndex) => ruleIndex !== index)
+}
+
+function normalizeRowCropRatioRules(rules: RowCropRatioRule[]) {
+  const normalizedRules = new Map<number, number>()
+
+  for (const rule of rules) {
+    if (Number.isInteger(rule.row) && rule.row >= 1 && Number.isFinite(rule.ratio) && rule.ratio >= 0.1 && rule.ratio <= 3) {
+      normalizedRules.set(rule.row, rule.ratio)
+    }
+  }
+
+  return Array.from(normalizedRules, ([row, ratio]) => ({ row, ratio })).sort((first, second) => first.row - second.row)
+}
+
 async function exportLongImage() {
   if (isExporting.value) {
     return
   }
 
-  if (!previewCanvas.value || !hasRenderablePreview.value) {
+  if (!hasRenderablePreview.value) {
     ElMessage.warning('请先导入头尾模板和素材，生成预览后再导出')
     return
   }
 
+  const exportCanvas = document.createElement('canvas')
+
   try {
     isExporting.value = true
-    const initialRisk = assessCanvasExportRisk(previewCanvas.value)
+    const exportPixelRatio = resolveHighQualityExportPixelRatio(longImageLayout.value)
+    exportCanvas.width = Math.max(1, Math.ceil(longImageLayout.value.width * exportPixelRatio))
+    exportCanvas.height = Math.max(1, Math.ceil(longImageLayout.value.height * exportPixelRatio))
+
+    const initialRisk = assessCanvasExportRisk(exportCanvas)
     if (initialRisk.level === 'blocked') {
       store.failRender(initialRisk.message)
       ElMessage.error(initialRisk.message)
       return
     }
 
-    activeRenderController?.abort()
-    await nextTick()
-    store.updateRenderProgress(8, '正在准备导出画布')
-    await renderLongImageToCanvas(previewCanvas.value, longImageLayout.value, appliedSettings.value, {
+    store.updateRenderProgress(8, `正在准备 ${exportPixelRatio}× 高清导出画布`)
+    await renderLongImageToCanvas(exportCanvas, longImageLayout.value, appliedSettings.value, {
+      pixelRatio: exportPixelRatio,
       batchSize: 10,
       onProgress: (percent, message) => store.updateRenderProgress(Math.min(88, percent), message),
     })
 
-    const risk = assessCanvasExportRisk(previewCanvas.value)
+    const risk = assessCanvasExportRisk(exportCanvas)
     if (risk.level === 'blocked') {
       store.failRender(risk.message)
       ElMessage.error(risk.message)
@@ -264,10 +282,9 @@ async function exportLongImage() {
     }
 
     store.updateRenderProgress(92, `正在生成 ${appliedSettings.value.exportFormat.toUpperCase()} 文件`)
-    const result = await exportCanvasToFile(previewCanvas.value, {
+    const result = await exportCanvasToFile(exportCanvas, {
       format: appliedSettings.value.exportFormat,
       fileName: appliedSettings.value.exportFileName,
-      jpegQuality: appliedSettings.value.jpegQuality,
     })
     const fileSize = (result.size / 1024 / 1024).toFixed(2)
     store.completeRender(`导出完成：${result.fileName}（${fileSize} MB）`)
@@ -277,6 +294,8 @@ async function exportLongImage() {
     store.failRender(message)
     ElMessage.error(message)
   } finally {
+    exportCanvas.width = 1
+    exportCanvas.height = 1
     isExporting.value = false
   }
 }
@@ -309,10 +328,9 @@ async function exportConfigFile() {
             <p class="eyebrow">Long Image Tool</p>
             <h1>长图处理工具</h1>
           </div>
-          <el-tag type="success" effect="light">阶段八</el-tag>
         </section>
 
-        <el-scrollbar class="panel-scroll">
+        <el-scrollbar class="panel-scroll" height="100%">
           <section class="section-block">
             <div class="section-title">
               <el-icon><UploadFilled /></el-icon>
@@ -430,17 +448,11 @@ async function exportConfigFile() {
                 <el-color-picker v-model="settings.backgroundColor" show-alpha />
               </el-form-item>
               <div class="form-grid">
-                <el-form-item label="上边距">
-                  <el-input-number v-model="settings.padding.top" :min="0" :step="4" controls-position="right" />
-                </el-form-item>
-                <el-form-item label="右边距">
-                  <el-input-number v-model="settings.padding.right" :min="0" :step="4" controls-position="right" />
-                </el-form-item>
-                <el-form-item label="下边距">
-                  <el-input-number v-model="settings.padding.bottom" :min="0" :step="4" controls-position="right" />
-                </el-form-item>
-                <el-form-item label="左边距">
+                <el-form-item label="页面左边距">
                   <el-input-number v-model="settings.padding.left" :min="0" :step="4" controls-position="right" />
+                </el-form-item>
+                <el-form-item label="页面右边距">
+                  <el-input-number v-model="settings.padding.right" :min="0" :step="4" controls-position="right" />
                 </el-form-item>
               </div>
             </el-form>
@@ -453,6 +465,14 @@ async function exportConfigFile() {
             </div>
             <el-form label-position="top" class="settings-form">
               <div class="form-grid">
+                <el-form-item label="头图与模块间距">
+                  <el-input-number v-model="settings.headerModuleGap" :min="0" :step="4" controls-position="right" />
+                </el-form-item>
+                <el-form-item label="模块与尾图间距">
+                  <el-input-number v-model="settings.moduleFooterGap" :min="0" :step="4" controls-position="right" />
+                </el-form-item>
+              </div>
+              <div class="form-grid">
                 <el-form-item label="模块间距">
                   <el-input-number v-model="settings.moduleGap" :min="0" :step="4" controls-position="right" />
                 </el-form-item>
@@ -463,6 +483,33 @@ async function exportConfigFile() {
               <el-form-item label="模块背景色">
                 <el-color-picker v-model="settings.moduleBackgroundColor" show-alpha />
               </el-form-item>
+              <el-form-item label="模块边框">
+                <el-switch v-model="settings.moduleBorderEnabled" active-text="开启" inactive-text="关闭" />
+              </el-form-item>
+              <div v-if="settings.moduleBorderEnabled" class="form-grid">
+                <el-form-item label="边框颜色">
+                  <el-color-picker v-model="settings.moduleBorderColor" show-alpha />
+                </el-form-item>
+                <el-form-item label="边框宽度">
+                  <el-input-number
+                    v-model="settings.moduleBorderWidth"
+                    :min="0"
+                    :max="40"
+                    :step="1"
+                    controls-position="right"
+                  />
+                </el-form-item>
+                <el-form-item label="边框样式">
+                  <el-select v-model="settings.moduleBorderStyle">
+                    <el-option
+                      v-for="option in moduleBorderStyleOptions"
+                      :key="option.value"
+                      :label="option.label"
+                      :value="option.value"
+                    />
+                  </el-select>
+                </el-form-item>
+              </div>
               <div class="form-grid">
                 <el-form-item label="模块上内边距">
                   <el-input-number v-model="settings.modulePadding.top" :min="0" :step="4" controls-position="right" />
@@ -477,16 +524,39 @@ async function exportConfigFile() {
                   <el-input-number v-model="settings.modulePadding.left" :min="0" :step="4" controls-position="right" />
                 </el-form-item>
               </div>
-              <label class="decoration-upload" :class="{ 'is-ready': moduleDecorationImage }">
-                <input class="sr-only" type="file" accept="image/*" @change="handleDecorationFileChange" />
-                <span class="import-card__icon">
-                  <el-icon><Picture /></el-icon>
-                </span>
-                <span>
-                  <strong>模块头部装饰图</strong>
-                  <small>{{ moduleDecorationImage?.name || '所有模块共用，等比完整显示' }}</small>
-                </span>
-              </label>
+              <div class="form-grid">
+                <el-form-item label="尾部上内边距">
+                  <el-input-number v-model="settings.footerPadding.top" :min="0" :step="4" controls-position="right" />
+                </el-form-item>
+                <el-form-item label="尾部右内边距">
+                  <el-input-number v-model="settings.footerPadding.right" :min="0" :step="4" controls-position="right" />
+                </el-form-item>
+                <el-form-item label="尾部下内边距">
+                  <el-input-number v-model="settings.footerPadding.bottom" :min="0" :step="4" controls-position="right" />
+                </el-form-item>
+                <el-form-item label="尾部左内边距">
+                  <el-input-number v-model="settings.footerPadding.left" :min="0" :step="4" controls-position="right" />
+                </el-form-item>
+              </div>
+              <div class="decoration-field">
+                <label class="decoration-upload" :class="{ 'is-ready': moduleDecorationImage }">
+                  <input class="sr-only" type="file" accept="image/*" @change="handleDecorationFileChange" />
+                  <span class="import-card__icon">
+                    <el-icon><Picture /></el-icon>
+                  </span>
+                  <span>
+                    <strong>模块头部装饰图</strong>
+                    <small>{{ moduleDecorationImage?.name || '所有模块共用，等比完整显示' }}</small>
+                  </span>
+                </label>
+                <el-button
+                  :icon="Delete"
+                  :disabled="!moduleDecorationImage"
+                  circle
+                  aria-label="清除模块头部装饰图"
+                  @click="store.clearModuleDecorationImage()"
+                />
+              </div>
             </el-form>
           </section>
 
@@ -508,7 +578,9 @@ async function exportConfigFile() {
                 </el-form-item>
               </div>
               <el-form-item label="标题字体">
-                <el-input v-model="settings.titleFontFamily" />
+                <el-select v-model="settings.titleFontFamily">
+                  <el-option v-for="fontFamily in titleFontOptions" :key="fontFamily" :label="fontFamily" :value="fontFamily" />
+                </el-select>
               </el-form-item>
               <div class="form-grid">
                 <el-form-item label="标题颜色">
@@ -541,15 +613,49 @@ async function exportConfigFile() {
                   <el-input-number v-model="settings.imageRadius" :min="0" :step="2" controls-position="right" />
                 </el-form-item>
               </div>
-              <el-form-item label="行级裁剪比例">
-                <el-input
-                  v-model="rowCropRatioText"
-                  placeholder="例如：1:0.75, 2:0.6"
-                  clearable
-                  @change="updateRowCropRatios"
-                  @clear="updateRowCropRatios('')"
-                />
-              </el-form-item>
+              <div class="row-crop-panel">
+                <div class="row-crop-panel__header">
+                  <div class="row-crop-panel__summary">
+                    <span>行级裁剪比例</span>
+                    <small>已配置 {{ rowCropRuleCount }} 条特殊行</small>
+                  </div>
+                  <el-button
+                    plain
+                    size="small"
+                    :icon="rowCropPanelOpen ? ArrowUp : ArrowDown"
+                    @click="rowCropPanelOpen = !rowCropPanelOpen"
+                  >
+                    {{ rowCropPanelOpen ? '收起' : '展开' }}
+                  </el-button>
+                </div>
+                <div v-if="rowCropPanelOpen" class="row-crop-panel__body">
+                  <div v-for="(rule, index) in settings.rowCropRatios" :key="`${rule.row}-${index}`" class="row-crop-rule">
+                    <el-form-item label="行号">
+                      <el-input-number
+                        :model-value="rule.row"
+                        :min="1"
+                        :step="1"
+                        step-strictly
+                        controls-position="right"
+                        @change="(value) => updateRowCropRatioRule(index, 'row', Number(value))"
+                      />
+                    </el-form-item>
+                    <el-form-item label="比例">
+                      <el-input-number
+                        :model-value="rule.ratio"
+                        :min="0.1"
+                        :max="3"
+                        :step="0.05"
+                        controls-position="right"
+                        @change="(value) => updateRowCropRatioRule(index, 'ratio', Number(value))"
+                      />
+                    </el-form-item>
+                    <el-button :icon="Delete" circle aria-label="删除行级裁剪规则" @click="removeRowCropRatioRule(index)" />
+                  </div>
+                  <el-empty v-if="settings.rowCropRatios.length === 0" description="暂无特殊行" :image-size="48" />
+                  <el-button class="wide-action" :icon="Plus" @click="addRowCropRatioRule">新增特殊行</el-button>
+                </div>
+              </div>
             </el-form>
           </section>
 
@@ -561,9 +667,6 @@ async function exportConfigFile() {
             <el-form label-position="top" class="settings-form">
               <el-form-item label="导出格式">
                 <el-segmented v-model="settings.exportFormat" :options="['png', 'jpg']" />
-              </el-form-item>
-              <el-form-item v-if="settings.exportFormat === 'jpg'" label="JPG 图片质量">
-                <el-slider v-model="settings.jpegQuality" :min="0.5" :max="1" :step="0.01" />
               </el-form-item>
               <el-form-item label="导出文件名">
                 <el-input v-model="settings.exportFileName" placeholder="activity-long-image" />
@@ -599,7 +702,7 @@ async function exportConfigFile() {
           </div>
         </header>
 
-        <section class="preview-stage" :style="{ backgroundColor: appliedSettings.backgroundColor }">
+        <section class="preview-stage">
           <div v-if="hasRenderablePreview" class="canvas-preview" :style="canvasViewportStyle">
             <canvas
               ref="previewCanvas"
@@ -608,7 +711,7 @@ async function exportConfigFile() {
               aria-label="长图 Canvas 预览"
             />
           </div>
-          <el-empty v-else class="preview-empty" description="导入头尾模板和素材后生成 Canvas 预览" :image-size="96" />
+          <el-empty v-else class="preview-empty" description="导入头尾模板和素材后生成预览" :image-size="96" />
         </section>
 
         <footer class="status-bar">

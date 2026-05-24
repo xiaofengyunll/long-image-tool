@@ -1,9 +1,27 @@
 import JSZip from 'jszip'
+import { Archive } from 'libarchive.js'
 import type { ImageItem, ModuleItem } from '../types/workspace'
 import { cleanModuleTitle, compareSortableNames } from './naming'
 
 const imageExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif'])
-const unsupportedArchiveExtensions = new Set(['.7z', '.rar', '.tar', '.gz', '.tgz'])
+const supportedArchiveExtensions = new Set(['.zip', '.7z', '.rar', '.tar', '.tgz'])
+const archiveLikeExtensions = new Set([...supportedArchiveExtensions, '.gz'])
+const libarchiveWorkerUrl = '/libarchive.js/dist/worker-bundle.js'
+let isLibarchiveInitialized = false
+
+type LibarchiveReader = Awaited<ReturnType<typeof import('libarchive.js').Archive.open>>
+
+interface LibarchiveEntry {
+  path: string
+  type: string
+  fileName: string
+}
+
+interface LibarchiveReaderClientAccess {
+  client: {
+    listFiles: () => Promise<LibarchiveEntry[]>
+  }
+}
 
 export interface NormalizedAssetFile {
   file: File
@@ -49,11 +67,38 @@ const isHiddenOrSystemPath = (path: string) => {
 export const isSupportedImageFile = (file: File | { name: string; type?: string }) =>
   Boolean(file.type?.startsWith('image/')) || imageExtensions.has(getExtension(file.name))
 
-export const isUnsupportedArchiveFile = (file: File | { name: string }) =>
-  unsupportedArchiveExtensions.has(getExtension(file.name))
-
 export const isZipFile = (file: File | { name: string; type?: string }) =>
   getExtension(file.name) === '.zip' || file.type === 'application/zip' || file.type === 'application/x-zip-compressed'
+
+export const isSupportedArchiveFile = (file: File | { name: string; type?: string }) => {
+  const lowerName = file.name.toLowerCase()
+  return isZipFile(file) || lowerName.endsWith('.tar.gz') || supportedArchiveExtensions.has(getExtension(file.name))
+}
+
+export const isArchiveLikeFile = (file: File | { name: string; type?: string }) => {
+  const lowerName = file.name.toLowerCase()
+  return isZipFile(file) || lowerName.endsWith('.tar.gz') || archiveLikeExtensions.has(getExtension(file.name))
+}
+
+export const getUnsupportedArchiveMessage = (file: File | { name: string; type?: string }) =>
+  getExtension(file.name) === '.gz' && !file.name.toLowerCase().endsWith('.tar.gz')
+    ? `${file.name} 是单文件 GZIP，当前仅支持 .tar.gz 或 .tgz 素材包`
+    : `${file.name} 不是支持的素材压缩包`
+
+export const getArchiveFormatLabel = (file: File | { name: string; type?: string }) => {
+  const lowerName = file.name.toLowerCase()
+  if (isZipFile(file)) {
+    return 'ZIP'
+  }
+  if (lowerName.endsWith('.tar.gz')) {
+    return 'TAR.GZ'
+  }
+  if (lowerName.endsWith('.tgz')) {
+    return 'TGZ'
+  }
+  const extension = getExtension(file.name).replace('.', '')
+  return extension ? extension.toUpperCase() : '压缩包'
+}
 
 export function filesToNormalizedAssets(files: FileList | File[]): NormalizedAssetFile[] {
   return Array.from(files).map((file) => ({
@@ -63,12 +108,27 @@ export function filesToNormalizedAssets(files: FileList | File[]): NormalizedAss
   }))
 }
 
+export async function parseArchiveToNormalizedAssets(
+  file: File,
+  reportProgress?: ProgressReporter,
+): Promise<NormalizedAssetBundle> {
+  if (!isSupportedArchiveFile(file)) {
+    throw new Error(getUnsupportedArchiveMessage(file))
+  }
+
+  if (isZipFile(file)) {
+    return zipToNormalizedAssets(file, reportProgress)
+  }
+
+  return libarchiveToNormalizedAssets(file, reportProgress)
+}
+
 export async function zipToNormalizedAssets(file: File, reportProgress?: ProgressReporter): Promise<NormalizedAssetBundle> {
   const zip = await JSZip.loadAsync(file)
   const allEntries = Object.values(zip.files).filter((entry) => !isHiddenOrSystemPath(entry.name))
   const fileEntries = allEntries.filter((entry) => !entry.dir)
   const directoryEntries = allEntries.filter((entry) => entry.dir)
-  const rootDepth = inferZipRootDepth(allEntries.map((entry) => entry.name))
+  const rootDepth = inferArchiveRootDepth(allEntries.map((entry) => entry.name))
   const normalizedAssets: NormalizedAssetFile[] = []
   const knownModuleNames = new Set<string>()
 
@@ -112,6 +172,98 @@ export async function zipToNormalizedAssets(file: File, reportProgress?: Progres
   }
 }
 
+async function libarchiveToNormalizedAssets(
+  file: File,
+  reportProgress?: ProgressReporter,
+): Promise<NormalizedAssetBundle> {
+  let archive: LibarchiveReader | null = null
+
+  reportProgress?.({
+    done: 0,
+    total: 1,
+    message: `正在读取 ${getArchiveFormatLabel(file)} 压缩包`,
+  })
+
+  try {
+    const Libarchive = getLibarchiveArchiveClass()
+    archive = await Libarchive.open(file)
+
+    if ((await archive.hasEncryptedData()) === true) {
+      throw new Error(`${file.name} 是加密压缩包，当前不支持导入加密素材包`)
+    }
+
+    const listedEntries = await listLibarchiveEntries(archive)
+    const listedPaths = listedEntries.map((entry) => normalizeArchivePath(entry.path, entry.fileName))
+    const rootDepth = inferArchiveRootDepth(
+      listedEntries.map((entry) => normalizeArchivePath(entry.path, entry.fileName, isLibarchiveDirectoryEntry(entry))),
+    )
+    const knownModuleNames = new Set<string>()
+
+    for (const entry of listedEntries) {
+      const isDirectory = isLibarchiveDirectoryEntry(entry)
+      const moduleName = getModuleNameFromPath(
+        normalizeArchivePath(entry.path, entry.fileName, isDirectory),
+        rootDepth,
+        isDirectory,
+      )
+      if (moduleName) {
+        knownModuleNames.add(moduleName)
+      }
+    }
+
+    reportProgress?.({
+      done: 0,
+      total: listedPaths.length,
+      message: `正在解压 ${getArchiveFormatLabel(file)} 压缩包`,
+    })
+
+    const extractedFilesObject = await archive.extractFiles()
+    const extractedEntries = flattenExtractedFiles(extractedFilesObject)
+    const normalizedAssets: NormalizedAssetFile[] = []
+
+    for (const [index, entry] of extractedEntries.entries()) {
+      const relativePath = normalizeArchivePath(entry.path, entry.file.name)
+      const name = relativePath.split('/').pop() || entry.file.name
+      const normalizedFile = new File([entry.file], name, {
+        type: entry.file.type || guessMimeType(name),
+        lastModified: entry.file.lastModified,
+      })
+
+      reportProgress?.({
+        done: index,
+        total: extractedEntries.length,
+        message: `正在解压 ${relativePath}`,
+      })
+
+      const moduleName = getModuleNameFromPath(relativePath, rootDepth, false)
+      if (moduleName) {
+        knownModuleNames.add(moduleName)
+      }
+
+      normalizedAssets.push({
+        file: normalizedFile,
+        relativePath,
+        rootDepth,
+      })
+    }
+
+    reportProgress?.({
+      done: extractedEntries.length,
+      total: extractedEntries.length,
+      message: `${getArchiveFormatLabel(file)} 解压完成`,
+    })
+
+    return {
+      assets: normalizedAssets,
+      knownModuleNames: Array.from(knownModuleNames),
+    }
+  } catch (error) {
+    throw normalizeArchiveError(error, file)
+  } finally {
+    await archive?.close()
+  }
+}
+
 export async function parseAssets(
   assets: NormalizedAssetFile[],
   knownModuleNames: string[] = [],
@@ -133,7 +285,7 @@ export async function parseAssets(
       seenModules.add(moduleName)
     }
 
-    if (isUnsupportedArchiveFile(asset.file)) {
+    if (isArchiveLikeFile(asset.file)) {
       unsupportedArchives += 1
       ignoredFiles += 1
       continue
@@ -237,7 +389,7 @@ function getModuleNameFromPath(relativePath: string, rootDepth: number, isDirect
   return segments[rootDepth] || ''
 }
 
-function inferZipRootDepth(paths: string[]) {
+function inferArchiveRootDepth(paths: string[]) {
   const visibleEntries = paths
     .map((path) => {
       const normalizedPath = path.replaceAll('\\', '/')
@@ -269,6 +421,73 @@ function inferZipRootDepth(paths: string[]) {
   return hasCommonFirstSegment && (hasExplicitRootDirectory || hasNestedModuleDirectory || hasNestedImageFileUnderCommonRoot)
     ? 1
     : 0
+}
+
+function getLibarchiveArchiveClass() {
+  if (isLibarchiveInitialized) {
+    return Archive
+  }
+
+  Archive.init({
+    workerUrl: libarchiveWorkerUrl,
+  })
+  isLibarchiveInitialized = true
+
+  return Archive
+}
+
+async function listLibarchiveEntries(archive: LibarchiveReader) {
+  // libarchive.js public file-list APIs flatten directories away. We use the
+  // internal worker client here only to preserve empty module folders.
+  const archiveWithClient = archive as unknown as LibarchiveReaderClientAccess
+  return archiveWithClient.client.listFiles()
+}
+
+function isLibarchiveDirectoryEntry(entry: LibarchiveEntry) {
+  return entry.type === 'DIR' || entry.type === 'DIRECTORY'
+}
+
+function flattenExtractedFiles(value: unknown, parentPath = ''): Array<{ path: string; file: File }> {
+  if (value instanceof File) {
+    return [{ path: parentPath || value.name, file: value }]
+  }
+
+  if (!value || typeof value !== 'object') {
+    return []
+  }
+
+  const entries: Array<{ path: string; file: File }> = []
+  for (const [name, childValue] of Object.entries(value)) {
+    const nextPath = parentPath ? `${parentPath}/${name}` : name
+    entries.push(...flattenExtractedFiles(childValue, nextPath))
+  }
+
+  return entries
+}
+
+function normalizeArchivePath(path: string, fileName = '', isDirectory = false) {
+  const normalizedPath = path.replaceAll('\\', '/').replace(/^\/+/, '')
+  if (isDirectory) {
+    return normalizedPath.endsWith('/') ? normalizedPath : `${normalizedPath}/`
+  }
+
+  if (!fileName || normalizedPath.endsWith(fileName)) {
+    return normalizedPath
+  }
+
+  return `${normalizedPath.replace(/\/+$/, '')}/${fileName}`.replace(/^\/+/, '')
+}
+
+function normalizeArchiveError(error: unknown, file: File) {
+  if (error instanceof Error && error.message) {
+    if (/password|encrypted/i.test(error.message)) {
+      return new Error(`${file.name} 是加密压缩包，当前不支持导入加密素材包`)
+    }
+
+    return new Error(`${getArchiveFormatLabel(file)} 压缩包解析失败：${error.message}`)
+  }
+
+  return new Error(`${getArchiveFormatLabel(file)} 压缩包解析失败，请确认文件未损坏且不是分卷压缩包`)
 }
 
 function guessMimeType(fileName: string) {

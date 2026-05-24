@@ -1,4 +1,4 @@
-import type { WorkspaceSettings } from '../types/workspace'
+import type { LayoutRect, LongImageLayout, WorkspaceSettings } from '../types/workspace'
 import { ensureFileExtension } from './configFile'
 
 export interface CanvasExportRisk {
@@ -9,10 +9,10 @@ export interface CanvasExportRisk {
 export interface CanvasExportOptions {
   format: WorkspaceSettings['exportFormat']
   fileName: string
-  jpegQuality: number
 }
 
 const MAX_CANVAS_SIDE = 32_767
+const MAX_EXPORT_PIXEL_RATIO = 4
 const WARNING_CANVAS_PIXELS = 80_000_000
 const BLOCKED_CANVAS_PIXELS = 160_000_000
 
@@ -46,9 +46,23 @@ export function assessCanvasExportRisk(canvas: HTMLCanvasElement): CanvasExportR
   }
 }
 
+export function resolveHighQualityExportPixelRatio(layout: LongImageLayout) {
+  const layoutPixels = layout.width * layout.height
+  if (layout.width <= 0 || layout.height <= 0 || layoutPixels <= 0) {
+    return 1
+  }
+
+  const sourceRatio = getSourcePreservingPixelRatio(layout)
+  const sideLimitedRatio = MAX_CANVAS_SIDE / Math.max(layout.width, layout.height)
+  const pixelLimitedRatio = Math.sqrt(BLOCKED_CANVAS_PIXELS / layoutPixels)
+  const safeRatio = Math.min(sourceRatio, sideLimitedRatio, pixelLimitedRatio, MAX_EXPORT_PIXEL_RATIO)
+
+  return Math.max(1, roundPixelRatio(safeRatio))
+}
+
 export async function exportCanvasToFile(canvas: HTMLCanvasElement, options: CanvasExportOptions) {
   const mimeType = options.format === 'jpg' ? 'image/jpeg' : 'image/png'
-  const quality = options.format === 'jpg' ? normalizeQuality(options.jpegQuality) : undefined
+  const quality = options.format === 'jpg' ? 1 : undefined
   const blob = await canvasToBlob(canvas, mimeType, quality)
   const extension = options.format === 'jpg' ? 'jpg' : 'png'
   const fileName = ensureFileExtension(options.fileName, extension, 'activity-long-image')
@@ -71,6 +85,49 @@ export async function exportCanvasToFile(canvas: HTMLCanvasElement, options: Can
   }
 }
 
+function getSourcePreservingPixelRatio(layout: LongImageLayout) {
+  const ratios: number[] = []
+
+  if (layout.header) {
+    ratios.push(getRectSourceRatio(layout.header.image, layout.header.rect))
+  }
+
+  if (layout.footer) {
+    ratios.push(getRectSourceRatio(layout.footer.image, layout.footer.rect))
+  }
+
+  for (const moduleLayout of layout.modules) {
+    if (moduleLayout.decorationRect) {
+      ratios.push(getRectSourceRatio(moduleLayout.decorationRect.image, moduleLayout.decorationRect.rect))
+    }
+
+    for (const row of moduleLayout.rows) {
+      for (const imageLayout of row.images) {
+        ratios.push(
+          Math.min(
+            imageLayout.sourceRect.width / imageLayout.rect.width,
+            imageLayout.sourceRect.height / imageLayout.rect.height,
+          ),
+        )
+      }
+    }
+  }
+
+  return Math.max(1, ...ratios.filter((ratio) => Number.isFinite(ratio) && ratio > 0))
+}
+
+function getRectSourceRatio(image: { width: number; height: number }, rect: LayoutRect) {
+  if (image.width <= 0 || image.height <= 0 || rect.width <= 0 || rect.height <= 0) {
+    return 1
+  }
+
+  return Math.min(image.width / rect.width, image.height / rect.height)
+}
+
+function roundPixelRatio(pixelRatio: number) {
+  return Math.floor(pixelRatio * 100) / 100
+}
+
 function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: number) {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -86,12 +143,4 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: num
       quality,
     )
   })
-}
-
-function normalizeQuality(quality: number) {
-  if (!Number.isFinite(quality)) {
-    return 0.92
-  }
-
-  return Math.max(0.5, Math.min(1, quality))
 }

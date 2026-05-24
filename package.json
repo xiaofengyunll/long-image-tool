@@ -4,7 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "prepare:libarchive": "node scripts/copy-libarchive-assets.mjs",
+    "predev": "npm run prepare:libarchive",
     "dev": "vite",
+    "prebuild": "npm run prepare:libarchive",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview"
   },
@@ -12,6 +15,7 @@
     "@element-plus/icons-vue": "^2.3.2",
     "element-plus": "^2.11.9",
     "jszip": "^3.10.1",
+    "libarchive.js": "2.0.2",
     "pinia": "^3.0.4",
     "vue": "^3.5.34"
   },

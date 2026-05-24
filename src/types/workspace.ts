@@ -5,16 +5,45 @@ export interface EdgeSpacing {
   left: number
 }
 
+export const BUILT_IN_TITLE_FONT_FAMILIES = [
+  'Microsoft YaHei',
+  'SimSun',
+  'SimHei',
+  'KaiTi',
+  'FangSong',
+  'Arial',
+  'Helvetica',
+  'Times New Roman',
+  'Georgia',
+  'Verdana',
+] as const
+
+export type BuiltInTitleFontFamily = (typeof BUILT_IN_TITLE_FONT_FAMILIES)[number]
+
+export interface RowCropRatioRule {
+  row: number
+  ratio: number
+}
+
+export type ModuleBorderStyle = 'solid' | 'dashed' | 'dotted' | 'none'
+
 export interface WorkspaceSettings {
   backgroundColor: string
   padding: EdgeSpacing
+  headerModuleGap: number
+  moduleFooterGap: number
+  footerPadding: EdgeSpacing
   moduleGap: number
   modulePadding: EdgeSpacing
   moduleRadius: number
   moduleBackgroundColor: string
+  moduleBorderEnabled: boolean
+  moduleBorderColor: string
+  moduleBorderWidth: number
+  moduleBorderStyle: ModuleBorderStyle
   moduleHeaderDecorationFit: 'contain'
   titleColor: string
-  titleFontFamily: string
+  titleFontFamily: BuiltInTitleFontFamily
   titleFontSize: number
   titleHeight: number
   titleBackgroundColor: string
@@ -23,10 +52,11 @@ export interface WorkspaceSettings {
   imageWidth: number
   imageGap: number
   imageRadius: number
-  rowCropRatios: Record<string, number>
+  rowCropRatios: RowCropRatioRule[]
   exportFormat: 'png' | 'jpg'
   exportFileName: string
   configExportFileName: string
+  /** @deprecated Kept only for legacy config compatibility. JPG export is fixed to highest quality. */
   jpegQuality: number
 }
 

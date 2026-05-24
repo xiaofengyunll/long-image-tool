@@ -2,12 +2,13 @@ import { computed, reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
   filesToNormalizedAssets,
+  getArchiveFormatLabel,
+  getUnsupportedArchiveMessage,
   isSupportedImageFile,
-  isUnsupportedArchiveFile,
-  isZipFile,
+  isSupportedArchiveFile,
+  parseArchiveToNormalizedAssets,
   parseAssets,
   readImageDimensions,
-  zipToNormalizedAssets,
 } from '../utils/fileImport'
 import {
   configPayloadToTemplateImage,
@@ -20,14 +21,28 @@ import { computeLongImageLayout } from '../utils/layout'
 import type {
   AssetImportStats,
   DecorationImage,
+  EdgeSpacing,
   ImportedFileSummary,
   ImportSlot,
+  ModuleBorderStyle,
   ModuleItem,
   RenderProgress,
+  RowCropRatioRule,
   TemplateImage,
   WorkspaceConfigFile,
   WorkspaceSettings,
 } from '../types/workspace'
+import { BUILT_IN_TITLE_FONT_FAMILIES } from '../types/workspace'
+
+type LegacyRowCropRatios = WorkspaceSettings['rowCropRatios'] | Record<string, unknown> | string | null | undefined
+type ImportedWorkspaceSettings = Partial<Omit<WorkspaceSettings, 'rowCropRatios' | 'titleFontFamily'>> & {
+  titleFontFamily?: unknown
+  rowCropRatios?: LegacyRowCropRatios
+}
+
+const DEFAULT_TITLE_FONT_FAMILY = BUILT_IN_TITLE_FONT_FAMILIES[0]
+const DEFAULT_JPEG_QUALITY = 1
+const MODULE_BORDER_STYLES: ModuleBorderStyle[] = ['solid', 'dashed', 'dotted', 'none']
 
 const createDefaultSettings = (): WorkspaceSettings => ({
   backgroundColor: '#f5f7fb',
@@ -36,6 +51,14 @@ const createDefaultSettings = (): WorkspaceSettings => ({
     right: 24,
     bottom: 0,
     left: 24,
+  },
+  headerModuleGap: 0,
+  moduleFooterGap: 0,
+  footerPadding: {
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   moduleGap: 32,
   modulePadding: {
@@ -46,9 +69,13 @@ const createDefaultSettings = (): WorkspaceSettings => ({
   },
   moduleRadius: 8,
   moduleBackgroundColor: '#ffffff',
+  moduleBorderEnabled: false,
+  moduleBorderColor: '#d9e3ee',
+  moduleBorderWidth: 1,
+  moduleBorderStyle: 'solid',
   moduleHeaderDecorationFit: 'contain',
   titleColor: '#20242a',
-  titleFontFamily: 'Microsoft YaHei, system-ui, sans-serif',
+  titleFontFamily: DEFAULT_TITLE_FONT_FAMILY,
   titleFontSize: 28,
   titleHeight: 64,
   titleBackgroundColor: '#e7f1ff',
@@ -57,30 +84,27 @@ const createDefaultSettings = (): WorkspaceSettings => ({
   imageWidth: 320,
   imageGap: 8,
   imageRadius: 6,
-  rowCropRatios: {},
+  rowCropRatios: [],
   exportFormat: 'png',
   exportFileName: 'activity-long-image',
   configExportFileName: 'long-image-config',
-  jpegQuality: 0.92,
+  jpegQuality: DEFAULT_JPEG_QUALITY,
 })
 
 const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings => ({
   backgroundColor: settings.backgroundColor,
-  padding: {
-    top: settings.padding.top,
-    right: settings.padding.right,
-    bottom: settings.padding.bottom,
-    left: settings.padding.left,
-  },
+  padding: cloneSpacing(settings.padding),
+  headerModuleGap: settings.headerModuleGap,
+  moduleFooterGap: settings.moduleFooterGap,
+  footerPadding: cloneSpacing(settings.footerPadding),
   moduleGap: settings.moduleGap,
-  modulePadding: {
-    top: settings.modulePadding.top,
-    right: settings.modulePadding.right,
-    bottom: settings.modulePadding.bottom,
-    left: settings.modulePadding.left,
-  },
+  modulePadding: cloneSpacing(settings.modulePadding),
   moduleRadius: settings.moduleRadius,
   moduleBackgroundColor: settings.moduleBackgroundColor,
+  moduleBorderEnabled: settings.moduleBorderEnabled,
+  moduleBorderColor: settings.moduleBorderColor,
+  moduleBorderWidth: settings.moduleBorderWidth,
+  moduleBorderStyle: settings.moduleBorderStyle,
   moduleHeaderDecorationFit: settings.moduleHeaderDecorationFit,
   titleColor: settings.titleColor,
   titleFontFamily: settings.titleFontFamily,
@@ -92,11 +116,18 @@ const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings => ({
   imageWidth: settings.imageWidth,
   imageGap: settings.imageGap,
   imageRadius: settings.imageRadius,
-  rowCropRatios: { ...settings.rowCropRatios },
+  rowCropRatios: settings.rowCropRatios.map((rule) => ({ ...rule })),
   exportFormat: settings.exportFormat,
   exportFileName: settings.exportFileName,
   configExportFileName: settings.configExportFileName,
   jpegQuality: settings.jpegQuality,
+})
+
+const cloneSpacing = (spacing: EdgeSpacing): EdgeSpacing => ({
+  top: spacing.top,
+  right: spacing.right,
+  bottom: spacing.bottom,
+  left: spacing.left,
 })
 
 const cloneModules = (modules: ModuleItem[]): ModuleItem[] =>
@@ -251,30 +282,24 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
 
     const firstFile = files[0]
-    if (isUnsupportedArchiveFile(firstFile)) {
-      imports.assetsArchive = createSummary([firstFile])
-      setError('第一阶段仅支持 ZIP，请先将 7z、tar、rar 等压缩包解压为文件夹或转换为 ZIP')
-      return
-    }
-
-    if (!isZipFile(firstFile)) {
-      setError(`${firstFile.name} 不是 ZIP 压缩包`)
+    if (!isSupportedArchiveFile(firstFile)) {
+      setError(getUnsupportedArchiveMessage(firstFile))
       return
     }
 
     imports.assetsArchive = createSummary([firstFile])
     progress.stage = 'importing'
     progress.percent = 5
-    progress.message = '正在读取 ZIP 压缩包'
+    progress.message = `正在读取 ${getArchiveFormatLabel(firstFile)} 压缩包`
 
     try {
-      const normalizedBundle = await zipToNormalizedAssets(firstFile, ({ done, total, message }) => {
+      const normalizedBundle = await parseArchiveToNormalizedAssets(firstFile, ({ done, total, message }) => {
         progress.percent = total === 0 ? 10 : Math.round((done / total) * 35)
         progress.message = message
       })
       await importNormalizedAssets(normalizedBundle.assets, firstFile.name, normalizedBundle.knownModuleNames)
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'ZIP 压缩包解析失败')
+      setError(error instanceof Error ? error.message : '素材压缩包解析失败')
     }
   }
 
@@ -358,8 +383,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     progress.percent = 20
     progress.message = '正在打包配置文件'
 
-    const exportedSettings = cloneSettings(appliedSettings)
+    const exportedSettings = cloneSettings(normalizeImportedSettings(appliedSettings))
     exportedSettings.configExportFileName = settings.configExportFileName
+    exportedSettings.jpegQuality = DEFAULT_JPEG_QUALITY
     const config: WorkspaceConfigFile = {
       version: 1,
       exportedAt: new Date().toISOString(),
@@ -378,7 +404,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function applySettings() {
-    Object.assign(appliedSettings, cloneSettings(settings))
+    const normalizedSettings = normalizeImportedSettings(settings)
+    Object.assign(settings, cloneSettings(normalizedSettings))
+    Object.assign(appliedSettings, cloneSettings(normalizedSettings))
     appliedModules.value = cloneModules(modules.value)
     if (appliedModuleDecorationImage.value !== moduleDecorationImage.value) {
       releaseImageIfUnused(appliedModuleDecorationImage.value, moduleDecorationImage.value)
@@ -465,6 +493,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  function clearModuleDecorationImage() {
+    if (!moduleDecorationImage.value) {
+      return
+    }
+
+    releaseImageIfUnused(moduleDecorationImage.value, appliedModuleDecorationImage.value)
+    moduleDecorationImage.value = null
+    progress.stage = 'ready'
+    progress.percent = 45
+    progress.message = '模块装饰图已清除，点击应用后刷新预览'
+  }
+
   function updateModuleTitle(moduleId: string, title: string | number) {
     const moduleItem = modules.value.find((item) => item.id === moduleId)
     if (!moduleItem) {
@@ -534,7 +574,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
 
       if (result.unsupportedArchives > 0) {
-        errors.value.push('检测到 7z、tar、rar 等压缩包，已忽略；请先解压或转换为 ZIP')
+        errors.value.push('检测到嵌套压缩包，已按非图片文件忽略')
       }
 
       if (result.modules.length === 0) {
@@ -611,19 +651,26 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }))
   }
 
-  function normalizeImportedSettings(importedSettings: WorkspaceSettings) {
+  function normalizeImportedSettings(importedSettings: ImportedWorkspaceSettings) {
     const defaults = createDefaultSettings()
 
     return cloneSettings({
       backgroundColor: stringOrDefault(importedSettings.backgroundColor, defaults.backgroundColor),
-      padding: normalizeSpacing(importedSettings.padding, defaults.padding),
+      padding: normalizePagePadding(importedSettings.padding, defaults.padding),
+      headerModuleGap: nonNegativeNumberOrDefault(importedSettings.headerModuleGap, defaults.headerModuleGap),
+      moduleFooterGap: nonNegativeNumberOrDefault(importedSettings.moduleFooterGap, defaults.moduleFooterGap),
+      footerPadding: normalizeSpacing(importedSettings.footerPadding, defaults.footerPadding),
       moduleGap: nonNegativeNumberOrDefault(importedSettings.moduleGap, defaults.moduleGap),
       modulePadding: normalizeSpacing(importedSettings.modulePadding, defaults.modulePadding),
       moduleRadius: nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadius),
       moduleBackgroundColor: stringOrDefault(importedSettings.moduleBackgroundColor, defaults.moduleBackgroundColor),
+      moduleBorderEnabled: importedSettings.moduleBorderEnabled === true,
+      moduleBorderColor: stringOrDefault(importedSettings.moduleBorderColor, defaults.moduleBorderColor),
+      moduleBorderWidth: nonNegativeNumberOrDefault(importedSettings.moduleBorderWidth, defaults.moduleBorderWidth),
+      moduleBorderStyle: normalizeModuleBorderStyle(importedSettings.moduleBorderStyle, defaults.moduleBorderStyle),
       moduleHeaderDecorationFit: 'contain',
       titleColor: stringOrDefault(importedSettings.titleColor, defaults.titleColor),
-      titleFontFamily: stringOrDefault(importedSettings.titleFontFamily, defaults.titleFontFamily),
+      titleFontFamily: normalizeTitleFontFamily(importedSettings.titleFontFamily, defaults.titleFontFamily),
       titleFontSize: nonNegativeNumberOrDefault(importedSettings.titleFontSize, defaults.titleFontSize),
       titleHeight: nonNegativeNumberOrDefault(importedSettings.titleHeight, defaults.titleHeight),
       titleBackgroundColor: stringOrDefault(importedSettings.titleBackgroundColor, defaults.titleBackgroundColor),
@@ -636,11 +683,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       exportFormat: importedSettings.exportFormat === 'jpg' ? 'jpg' : 'png',
       exportFileName: stringOrDefault(importedSettings.exportFileName, defaults.exportFileName),
       configExportFileName: stringOrDefault(importedSettings.configExportFileName, defaults.configExportFileName),
-      jpegQuality: Math.max(0.5, Math.min(1, nonNegativeNumberOrDefault(importedSettings.jpegQuality, defaults.jpegQuality))),
+      jpegQuality: DEFAULT_JPEG_QUALITY,
     })
   }
 
-  function normalizeSpacing(spacing: WorkspaceSettings['padding'], defaults: WorkspaceSettings['padding']) {
+  function normalizeSpacing(spacing: Partial<EdgeSpacing> | null | undefined, defaults: EdgeSpacing) {
     return {
       top: nonNegativeNumberOrDefault(spacing?.top, defaults.top),
       right: nonNegativeNumberOrDefault(spacing?.right, defaults.right),
@@ -649,24 +696,90 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  function normalizeRowCropRatios(rowCropRatios: WorkspaceSettings['rowCropRatios']) {
-    const normalizedRatios: Record<string, number> = {}
+  function normalizePagePadding(spacing: Partial<EdgeSpacing> | null | undefined, defaults: EdgeSpacing) {
+    return {
+      top: 0,
+      right: nonNegativeNumberOrDefault(spacing?.right, defaults.right),
+      bottom: 0,
+      left: nonNegativeNumberOrDefault(spacing?.left, defaults.left),
+    }
+  }
 
-    for (const [rowNumber, ratio] of Object.entries(rowCropRatios ?? {})) {
-      if (/^\d+$/.test(rowNumber) && Number.isFinite(ratio) && ratio > 0) {
-        normalizedRatios[rowNumber] = ratio
+  function normalizeTitleFontFamily(value: unknown, defaultValue: WorkspaceSettings['titleFontFamily']) {
+    return typeof value === 'string' && isBuiltInTitleFontFamily(value) ? value : defaultValue
+  }
+
+  function isBuiltInTitleFontFamily(value: string): value is WorkspaceSettings['titleFontFamily'] {
+    return BUILT_IN_TITLE_FONT_FAMILIES.includes(value as WorkspaceSettings['titleFontFamily'])
+  }
+
+  function normalizeModuleBorderStyle(value: unknown, defaultValue: ModuleBorderStyle) {
+    return typeof value === 'string' && MODULE_BORDER_STYLES.includes(value as ModuleBorderStyle)
+      ? (value as ModuleBorderStyle)
+      : defaultValue
+  }
+
+  function normalizeRowCropRatios(rowCropRatios: LegacyRowCropRatios) {
+    const normalizedRules = new Map<number, number>()
+
+    for (const rule of legacyRowCropRatiosToRules(rowCropRatios)) {
+      if (isValidRowCropRule(rule.row, rule.ratio)) {
+        normalizedRules.set(Math.floor(rule.row), rule.ratio)
       }
     }
 
-    return normalizedRatios
+    return Array.from(normalizedRules, ([row, ratio]) => ({ row, ratio })).sort((first, second) => first.row - second.row)
   }
 
-  function stringOrDefault(value: string, defaultValue: string) {
+  function legacyRowCropRatiosToRules(rowCropRatios: LegacyRowCropRatios): RowCropRatioRule[] {
+    if (!rowCropRatios) {
+      return []
+    }
+
+    if (typeof rowCropRatios === 'string') {
+      return rowCropRatios
+        .split(/[\n,，]+/)
+        .map((token) => token.trim())
+        .filter(Boolean)
+        .map((token) => {
+          const match = token.match(/^(\d+)\s*[:=：]\s*(\d+(?:\.\d+)?)$/)
+          return match ? { row: Number(match[1]), ratio: Number(match[2]) } : null
+        })
+        .filter((rule): rule is RowCropRatioRule => Boolean(rule))
+    }
+
+    if (Array.isArray(rowCropRatios)) {
+      const rules: RowCropRatioRule[] = []
+
+      for (const rule of rowCropRatios as unknown[]) {
+        if (rule && typeof rule === 'object') {
+          const record = rule as Record<string, unknown>
+          rules.push({
+            row: Number(record.row),
+            ratio: Number(record.ratio),
+          })
+        }
+      }
+
+      return rules
+    }
+
+    return Object.entries(rowCropRatios).map(([row, ratio]) => ({
+      row: Number(row),
+      ratio: Number(ratio),
+    }))
+  }
+
+  function isValidRowCropRule(row: number, ratio: number) {
+    return Number.isInteger(row) && row >= 1 && Number.isFinite(ratio) && ratio >= 0.1 && ratio <= 3
+  }
+
+  function stringOrDefault(value: unknown, defaultValue: string) {
     return typeof value === 'string' && value.trim() ? value : defaultValue
   }
 
-  function nonNegativeNumberOrDefault(value: number, defaultValue: number) {
-    return Number.isFinite(value) && value >= 0 ? value : defaultValue
+  function nonNegativeNumberOrDefault(value: unknown, defaultValue: number) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : defaultValue
   }
 
   return {
@@ -694,6 +807,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     importAssetFolder,
     importAssetArchive,
     importModuleDecorationImage,
+    clearModuleDecorationImage,
     importWorkspaceConfig,
     exportWorkspaceConfig,
     recordImport,

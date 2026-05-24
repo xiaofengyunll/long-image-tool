@@ -1,4 +1,5 @@
 :root {
+  --app-topbar-height: 104px;
   color: #20242a;
   background: #eef2f6;
   font-family:
@@ -20,6 +21,7 @@ html {
 
 body {
   min-width: 320px;
+  width: 100%;
   height: 100%;
   margin: 0;
   overflow: hidden;
@@ -41,6 +43,7 @@ select {
   display: grid;
   grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
   height: 100vh;
+  height: 100dvh;
   min-height: 0;
   overflow: hidden;
 }
@@ -48,6 +51,9 @@ select {
 .control-panel {
   display: flex;
   height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
   min-height: 0;
   flex-direction: column;
   border-right: 1px solid #dfe5ec;
@@ -56,6 +62,9 @@ select {
 
 .panel-header {
   display: flex;
+  flex: 0 0 var(--app-topbar-height);
+  height: var(--app-topbar-height);
+  min-height: var(--app-topbar-height);
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
@@ -92,7 +101,20 @@ h2 {
 }
 
 .panel-scroll {
-  flex: 1;
+  flex: 1 1 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.panel-scroll .el-scrollbar__wrap {
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow-x: hidden;
+}
+
+.panel-scroll .el-scrollbar__view {
   min-height: 0;
 }
 
@@ -132,16 +154,32 @@ h2 {
 }
 
 .decoration-upload {
+  contain: layout paint;
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
   gap: 12px;
   align-items: center;
+  width: 100%;
   min-height: 72px;
+  max-height: 72px;
   padding: 14px;
+  overflow: hidden;
   border: 1px solid #d9e3ee;
   border-radius: 8px;
   background: #fbfdff;
   cursor: pointer;
+}
+
+.decoration-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  gap: 8px;
+  align-items: center;
+  min-height: 72px;
+}
+
+.decoration-field .el-button {
+  margin-left: 0;
 }
 
 .import-card:hover {
@@ -162,6 +200,7 @@ h2 {
 
 .import-card__icon {
   display: grid;
+  flex: 0 0 auto;
   width: 40px;
   height: 40px;
   place-items: center;
@@ -170,11 +209,17 @@ h2 {
   background: #eaf4ff;
 }
 
+.import-card > span:last-child,
+.decoration-upload > span:last-child {
+  min-width: 0;
+}
+
 .import-card strong,
 .import-card small,
 .decoration-upload strong,
 .decoration-upload small {
   display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -295,17 +340,78 @@ h2 {
   gap: 0 12px;
 }
 
+.row-crop-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.row-crop-panel__header {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #20242a;
+}
+
+.row-crop-panel__summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.row-crop-panel__summary span {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.row-crop-panel__summary small {
+  color: #667085;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.row-crop-panel__header .el-button {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+.row-crop-panel__body {
+  display: grid;
+  gap: 10px;
+}
+
+.row-crop-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+  gap: 8px;
+  align-items: end;
+}
+
+.row-crop-rule .el-form-item {
+  margin-bottom: 0;
+}
+
+.row-crop-rule .el-button {
+  margin-bottom: 0;
+}
+
 .workspace {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   height: 100vh;
+  height: 100dvh;
   min-height: 0;
   overflow: hidden;
 }
 
 .workspace-toolbar {
   display: flex;
+  height: var(--app-topbar-height);
+  min-height: var(--app-topbar-height);
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -325,6 +431,7 @@ h2 {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
+  min-width: 0;
 }
 
 .preview-zoom {
@@ -348,13 +455,13 @@ h2 {
   overflow: auto;
   overscroll-behavior: contain;
   place-items: start center;
+  background: #eef2f6;
 }
 
 .canvas-preview {
   position: relative;
   overflow: hidden;
   border: 1px solid rgba(20, 23, 31, 0.08);
-  border-radius: 8px;
   background: #ffffff;
   box-shadow: 0 20px 60px rgba(21, 35, 54, 0.14);
 }
@@ -512,6 +619,7 @@ h2 {
 
   .control-panel {
     height: auto;
+    max-height: none;
     min-height: auto;
     border-right: 0;
     border-bottom: 1px solid #dfe5ec;
@@ -519,6 +627,7 @@ h2 {
 
   .workspace {
     height: 100vh;
+    height: 100dvh;
   }
 
   .workspace-toolbar,
@@ -527,12 +636,36 @@ h2 {
   }
 
   .workspace-toolbar {
+    height: auto;
+    min-height: 0;
     align-items: flex-start;
     flex-direction: column;
   }
 
+  .panel-header {
+    flex-basis: auto;
+    height: auto;
+    min-height: 0;
+  }
+
   .toolbar-actions {
     width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+@media (min-width: 981px) and (max-width: 1180px) {
+  :root {
+    --app-topbar-height: 132px;
+  }
+
+  .workspace-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .toolbar-actions {
     justify-content: flex-start;
   }
 }
@@ -549,6 +682,16 @@ h2 {
 
   .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .row-crop-rule {
+    grid-template-columns: 1fr;
+  }
+
+  .row-crop-panel__header,
+  .row-crop-panel__summary {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .canvas-preview {
