@@ -1,5 +1,116 @@
-# Vue 3 + Vite
+# 长图处理工具 (Long Image Tool)
 
-This template should help get you started developing with Vue 3 in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+活动运营长图生成工具，将按模块文件夹组织的活动图片素材拼接为一张完整长图，支持实时预览与高清导出。
 
-Learn more about IDE Support for Vue in the [Vue Docs Scaling up Guide](https://vuejs.org/guide/scaling-up/tooling.html#ide-support).
+## 功能概览
+
+- **素材导入** — 支持头部/尾部模板图、文件夹直接导入、ZIP 压缩包导入
+- **模块管理** — 自动识别模块文件夹结构，支持调整模块顺序与名称
+- **灵活布局** — 可配置列数、图片宽度、间距、圆角、行级裁剪比例等
+- **样式定制** — 页面背景、模块背景/边框/圆角、标题字体字号颜色等均可配置
+- **实时预览** — Canvas 渲染预览，支持缩放查看
+- **高清导出** — 导出 PNG/JPG 长图，自动评估导出风险并选择合适的像素比
+- **配置复用** — 支持导出/导入 JSON 配置文件，保存头尾图和所有样式配置
+
+## 技术栈
+
+| 类别 | 技术 |
+|------|------|
+| 框架 | Vue 3 |
+| 语言 | TypeScript |
+| 构建工具 | Vite 8 |
+| 状态管理 | Pinia |
+| UI 组件库 | Element Plus |
+| 压缩包解析 | JSZip (ZIP) + libarchive.js (TAR/TGZ，已内联 WASM) |
+| 图片处理 | Canvas API、createImageBitmap |
+| 导出 | canvas.toBlob + 自动像素比计算 |
+
+## 项目结构
+
+```
+src/
+├── main.ts                  # 应用入口，注册 Pinia / Element Plus
+├── App.vue                  # 主布局：左侧配置面板 + 右侧预览工作区
+├── style.css                # 全局样式
+├── stores/
+│   └── workspace.ts         # Pinia Store：素材导入、配置管理、布局计算触发
+├── types/
+│   └── workspace.ts         # TypeScript 类型定义
+├── utils/
+│   ├── fileImport.ts        # 压缩包解析、图片文件解析、尺寸读取
+│   ├── layout.ts            # 长图布局计算（模块/行/图片位置与裁剪）
+│   ├── canvasRenderer.ts    # Canvas 渲染引擎（背景/图片/标题/边框）
+│   ├── canvasExport.ts      # 导出风险评估 + 高清像素比计算 + 文件导出
+│   ├── configFile.ts        # JSON 配置文件读写
+│   └── naming.ts            # 模块/文件名排序与清理
+└── assets/                  # 静态资源
+```
+
+## 核心实现
+
+### 布局计算 (`layout.ts`)
+
+采用自上而下的流式布局算法：
+
+1. 根据列数、图片宽度、间距计算画布宽度
+2. 头部模板按画布宽度等比缩放，置于顶部
+3. 每个模块依次排列：标题栏 → 装饰图 → 图片网格（按行/列排布）
+4. 行级裁剪：默认取该行最矮图片的高度，支持按行配置自定义裁剪比例
+5. 图片居中裁剪：当图片宽高比与目标矩形不一致时，取中心区域裁剪
+6. 尾部模板按画布宽度等比缩放，支持独立内边距
+
+### Canvas 渲染 (`canvasRenderer.ts`)
+
+- 分批渲染：每 8 张图片为一组，组间让出主线程避免卡顿
+- 图片缓存：`Map<string, HTMLImageElement>` 避免重复加载
+- 支持 AbortController 取消渲染
+- 圆角矩形通过 `quadraticCurveTo` 路径 + clip 实现
+
+### 智能导出 (`canvasExport.ts`)
+
+- 导出前评估风险：超过 1.6 亿像素或单边超 32767px 直接拦截
+- 高清导出自动计算像素比，综合考虑源图分辨率、浏览器限制、画布像素上限
+- 使用 `canvas.toBlob` 导出，JPG 固定最高质量 (q=1)
+
+### 压缩包处理 (`fileImport.ts`)
+
+- ZIP 格式使用 JSZip 解析
+- 其他归档格式通过 libarchive.js（内联 WASM Worker）解析
+- 目前功能上只支持 ZIP 格式导入
+- 自动推断压缩包根目录层级，过滤 `__MACOSX`、隐藏文件等系统文件
+
+## 启动流程
+
+### 环境要求
+
+- Node.js >= 18
+- pnpm / npm / yarn
+
+### 安装与运行
+
+```bash
+# 安装依赖
+npm install
+
+# 启动开发服务器
+npm dev
+
+# 构建生产版本
+npm build
+
+# 构建单文件版本（内联所有资源，可在浏览器直接打开）
+npm build:single
+
+# 预览构建产物
+npm preview
+```
+
+### 使用流程
+
+1. **导入头部模板** — 点击"头部模板"卡片，选择长图顶部固定图
+2. **导入尾部模板** — 点击"尾部模板"卡片，选择长图底部固定图
+3. **导入素材** — 通过文件夹或 ZIP 压缩包导入活动图片，按模块文件夹组织
+4. **调整配置** — 在左侧面板调整列数、间距、颜色、标题等样式
+5. **应用配置** — 点击"应用配置"刷新 Canvas 预览
+6. **导出长图** — 点击"导出 PNG/JPG"下载最终长图
+7. **（可选）导出配置文件** — 保存头尾图和样式配置为 JSON，下次可直接导入复用

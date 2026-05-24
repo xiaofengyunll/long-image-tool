@@ -3,9 +3,8 @@ import { defineStore } from 'pinia'
 import {
   filesToNormalizedAssets,
   getArchiveFormatLabel,
-  getUnsupportedArchiveMessage,
   isSupportedImageFile,
-  isSupportedArchiveFile,
+  isZipFile,
   parseArchiveToNormalizedAssets,
   parseAssets,
   readImageDimensions,
@@ -282,8 +281,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
 
     const firstFile = files[0]
-    if (!isSupportedArchiveFile(firstFile)) {
-      setError(getUnsupportedArchiveMessage(firstFile))
+    if (!isZipFile(firstFile)) {
+      setError(getArchiveFormatLabel(firstFile) === 'ZIP'
+        ? `${firstFile.name} 不是有效的 ZIP 压缩包`
+        : `${firstFile.name} 是 ${getArchiveFormatLabel(firstFile)} 格式，当前仅支持 ZIP 格式，请转换后重试`)
       return
     }
 

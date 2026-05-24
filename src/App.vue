@@ -71,8 +71,8 @@ const importCards: Array<{
   {
     slot: 'assetsArchive',
     title: '素材压缩包',
-    description: '支持 ZIP、TAR、RAR、7Z',
-    accept: '.zip,.7z,.rar,.tar,.tar.gz,.tgz,application/zip',
+    description: '支持 ZIP',
+    accept: '.zip,application/zip',
   },
   {
     slot: 'config',

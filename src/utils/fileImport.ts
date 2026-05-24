@@ -1,13 +1,15 @@
 import JSZip from 'jszip'
 import { Archive } from 'libarchive.js'
+import libarchiveWasmUrl from 'libarchive.js/dist/libarchive.wasm?url'
+import libarchiveWorkerSource from 'libarchive.js/dist/worker-bundle.js?raw'
 import type { ImageItem, ModuleItem } from '../types/workspace'
 import { cleanModuleTitle, compareSortableNames } from './naming'
 
 const imageExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif'])
 const supportedArchiveExtensions = new Set(['.zip', '.7z', '.rar', '.tar', '.tgz'])
 const archiveLikeExtensions = new Set([...supportedArchiveExtensions, '.gz'])
-const libarchiveWorkerUrl = '/libarchive.js/dist/worker-bundle.js'
 let isLibarchiveInitialized = false
+let libarchiveWorkerObjectUrl: string | null = null
 
 type LibarchiveReader = Awaited<ReturnType<typeof import('libarchive.js').Archive.open>>
 
@@ -429,11 +431,48 @@ function getLibarchiveArchiveClass() {
   }
 
   Archive.init({
-    workerUrl: libarchiveWorkerUrl,
+    getWorker: () => new Worker(getLibarchiveWorkerObjectUrl(), { type: 'module' }),
   })
   isLibarchiveInitialized = true
 
   return Archive
+}
+
+function getLibarchiveWorkerObjectUrl() {
+  if (!libarchiveWorkerObjectUrl) {
+    const workerSource = createLibarchiveWorkerSource()
+    libarchiveWorkerObjectUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }))
+  }
+
+  return libarchiveWorkerObjectUrl
+}
+
+function createLibarchiveWorkerSource() {
+  const wasmBase64 = getDataUrlBase64(libarchiveWasmUrl)
+  if (wasmBase64) {
+    const workerSourceWithBinary = libarchiveWorkerSource.replace(
+      'k(new S).then(',
+      `k(Object.assign(new S(),{wasmBinary:Uint8Array.from(atob(${JSON.stringify(
+        wasmBase64,
+      )}),char=>char.charCodeAt(0))})).then(`,
+    )
+    if (workerSourceWithBinary !== libarchiveWorkerSource) {
+      return workerSourceWithBinary
+    }
+  }
+
+  return libarchiveWorkerSource.replaceAll(
+    'new URL("libarchive.wasm",import.meta.url).href',
+    JSON.stringify(normalizeLibarchiveWasmUrl(libarchiveWasmUrl)),
+  )
+}
+
+function getDataUrlBase64(url: string) {
+  return /^data:[^,]+;base64,(.+)$/.exec(url)?.[1] ?? ''
+}
+
+function normalizeLibarchiveWasmUrl(url: string) {
+  return url.replace(/^data:application\/wasm;base64,/, 'data:application/octet-stream;base64,')
 }
 
 async function listLibarchiveEntries(archive: LibarchiveReader) {
