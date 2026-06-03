@@ -1,16 +1,46 @@
 import JSZip from 'jszip'
-import { Archive } from 'libarchive.js'
-import libarchiveWasmUrl from 'libarchive.js/dist/libarchive.wasm?url'
-import libarchiveWorkerSource from 'libarchive.js/dist/worker-bundle.js?raw'
 import type { ImageItem, ModuleItem } from '../types/workspace'
 import { cleanModuleTitle, compareSortableNames } from './naming'
 
 const imageExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif'])
-const supportedArchiveExtensions = new Set(['.zip', '.7z', '.rar', '.tar', '.tgz'])
-const archiveLikeExtensions = new Set([...supportedArchiveExtensions, '.gz'])
+const archiveFormatExtensions = {
+  zip: ['.zip'],
+  tar: ['.tar'],
+  'tar.gz': ['.tar.gz'],
+  tgz: ['.tgz'],
+  rar: ['.rar'],
+  '7z': ['.7z'],
+} as const
+const archiveFormatLabels = {
+  zip: 'ZIP',
+  tar: 'TAR',
+  'tar.gz': 'TAR.GZ',
+  tgz: 'TGZ',
+  rar: 'RAR',
+  '7z': '7Z',
+} as const
+const archiveFormatAcceptValues = {
+  zip: ['.zip', 'application/zip', 'application/x-zip-compressed'],
+  tar: ['.tar'],
+  'tar.gz': ['.tar.gz'],
+  tgz: ['.tgz'],
+  rar: ['.rar'],
+  '7z': ['.7z'],
+} as const
+export type ArchiveFormat = keyof typeof archiveFormatExtensions
+
+const allArchiveExtensions = new Set([...Object.values(archiveFormatExtensions).flat(), '.gz'])
+export const supportedArchiveFormats = parseSupportedArchiveFormats(import.meta.env.VITE_SUPPORTED_ARCHIVE_FORMATS)
+export const supportedArchiveAccept = supportedArchiveFormats
+  .flatMap((format) => archiveFormatAcceptValues[format])
+  .join(',')
 let isLibarchiveInitialized = false
+let libarchiveArchiveClass: LibarchiveArchiveClass | null = null
+let libarchiveWasmUrl: string | null = null
+let libarchiveWorkerSource: string | null = null
 let libarchiveWorkerObjectUrl: string | null = null
 
+type LibarchiveArchiveClass = typeof import('libarchive.js').Archive
 type LibarchiveReader = Awaited<ReturnType<typeof import('libarchive.js').Archive.open>>
 
 interface LibarchiveEntry {
@@ -61,6 +91,58 @@ const getExtension = (name: string) => {
   return dotIndex >= 0 ? name.slice(dotIndex).toLowerCase() : ''
 }
 
+function parseSupportedArchiveFormats(value: string | undefined): ArchiveFormat[] {
+  const configuredFormats = String(value || 'zip')
+    .split(/[,\s|;]+/)
+    .map((token) => normalizeArchiveFormatToken(token))
+    .filter((format): format is ArchiveFormat => Boolean(format))
+
+  return configuredFormats.length > 0 ? Array.from(new Set(configuredFormats)) : ['zip']
+}
+
+function normalizeArchiveFormatToken(token: string): ArchiveFormat | null {
+  const normalizedToken = token.trim().toLowerCase().replace(/^\./, '')
+  if (!normalizedToken) {
+    return null
+  }
+
+  if (normalizedToken === 'tar.gz' || normalizedToken === 'tgz') {
+    return normalizedToken
+  }
+
+  if (normalizedToken === 'zip' || normalizedToken === 'tar' || normalizedToken === 'rar' || normalizedToken === '7z') {
+    return normalizedToken
+  }
+
+  return null
+}
+
+function getArchiveFormat(file: File | { name: string; type?: string }): ArchiveFormat | null {
+  const lowerName = file.name.toLowerCase()
+  if (isZipFile(file)) {
+    return 'zip'
+  }
+  if (lowerName.endsWith('.tar.gz')) {
+    return 'tar.gz'
+  }
+  if (lowerName.endsWith('.tgz')) {
+    return 'tgz'
+  }
+
+  const extension = getExtension(file.name)
+  if (extension === '.tar') {
+    return 'tar'
+  }
+  if (extension === '.rar') {
+    return 'rar'
+  }
+  if (extension === '.7z') {
+    return '7z'
+  }
+
+  return null
+}
+
 const isHiddenOrSystemPath = (path: string) => {
   const segments = path.split('/').filter(Boolean)
   return segments.some((segment) => segment === '__MACOSX' || segment.startsWith('.') || segment === 'Thumbs.db')
@@ -73,34 +155,28 @@ export const isZipFile = (file: File | { name: string; type?: string }) =>
   getExtension(file.name) === '.zip' || file.type === 'application/zip' || file.type === 'application/x-zip-compressed'
 
 export const isSupportedArchiveFile = (file: File | { name: string; type?: string }) => {
-  const lowerName = file.name.toLowerCase()
-  return isZipFile(file) || lowerName.endsWith('.tar.gz') || supportedArchiveExtensions.has(getExtension(file.name))
+  const archiveFormat = getArchiveFormat(file)
+  return Boolean(archiveFormat && supportedArchiveFormats.includes(archiveFormat))
 }
 
 export const isArchiveLikeFile = (file: File | { name: string; type?: string }) => {
-  const lowerName = file.name.toLowerCase()
-  return isZipFile(file) || lowerName.endsWith('.tar.gz') || archiveLikeExtensions.has(getExtension(file.name))
+  return Boolean(getArchiveFormat(file)) || allArchiveExtensions.has(getExtension(file.name))
 }
 
 export const getUnsupportedArchiveMessage = (file: File | { name: string; type?: string }) =>
   getExtension(file.name) === '.gz' && !file.name.toLowerCase().endsWith('.tar.gz')
-    ? `${file.name} 是单文件 GZIP，当前仅支持 .tar.gz 或 .tgz 素材包`
-    : `${file.name} 不是支持的素材压缩包`
+    ? `${file.name} 是单文件 GZIP，当前不支持单文件 GZIP 素材包`
+    : getArchiveFormat(file)
+      ? `${file.name} 是 ${getArchiveFormatLabel(file)} 格式，当前仅开放 ${getSupportedArchiveFormatLabel()} 格式，请转换后重试`
+      : `${file.name} 不是支持的素材压缩包`
 
 export const getArchiveFormatLabel = (file: File | { name: string; type?: string }) => {
-  const lowerName = file.name.toLowerCase()
-  if (isZipFile(file)) {
-    return 'ZIP'
-  }
-  if (lowerName.endsWith('.tar.gz')) {
-    return 'TAR.GZ'
-  }
-  if (lowerName.endsWith('.tgz')) {
-    return 'TGZ'
-  }
-  const extension = getExtension(file.name).replace('.', '')
-  return extension ? extension.toUpperCase() : '压缩包'
+  const archiveFormat = getArchiveFormat(file)
+  return archiveFormat ? archiveFormatLabels[archiveFormat] : '压缩包'
 }
+
+export const getSupportedArchiveFormatLabel = () =>
+  supportedArchiveFormats.map((format) => archiveFormatLabels[format]).join(' / ')
 
 export function filesToNormalizedAssets(files: FileList | File[]): NormalizedAssetFile[] {
   return Array.from(files).map((file) => ({
@@ -126,7 +202,7 @@ export async function parseArchiveToNormalizedAssets(
 }
 
 export async function zipToNormalizedAssets(file: File, reportProgress?: ProgressReporter): Promise<NormalizedAssetBundle> {
-  const zip = await JSZip.loadAsync(file)
+  const zip = await JSZip.loadAsync(await file.arrayBuffer())
   const allEntries = Object.values(zip.files).filter((entry) => !isHiddenOrSystemPath(entry.name))
   const fileEntries = allEntries.filter((entry) => !entry.dir)
   const directoryEntries = allEntries.filter((entry) => entry.dir)
@@ -187,7 +263,7 @@ async function libarchiveToNormalizedAssets(
   })
 
   try {
-    const Libarchive = getLibarchiveArchiveClass()
+    const Libarchive = await getLibarchiveArchiveClass()
     archive = await Libarchive.open(file)
 
     if ((await archive.hasEncryptedData()) === true) {
@@ -425,17 +501,28 @@ function inferArchiveRootDepth(paths: string[]) {
     : 0
 }
 
-function getLibarchiveArchiveClass() {
-  if (isLibarchiveInitialized) {
-    return Archive
+async function getLibarchiveArchiveClass() {
+  if (!libarchiveArchiveClass || !libarchiveWasmUrl || !libarchiveWorkerSource) {
+    const [libarchiveModule, wasmAsset, workerAsset] = await Promise.all([
+      import('libarchive.js'),
+      import('libarchive.js/dist/libarchive.wasm?url'),
+      import('libarchive.js/dist/worker-bundle.js?raw'),
+    ])
+    libarchiveArchiveClass = libarchiveModule.Archive
+    libarchiveWasmUrl = wasmAsset.default
+    libarchiveWorkerSource = workerAsset.default
   }
 
-  Archive.init({
+  if (isLibarchiveInitialized) {
+    return libarchiveArchiveClass
+  }
+
+  libarchiveArchiveClass.init({
     getWorker: () => new Worker(getLibarchiveWorkerObjectUrl(), { type: 'module' }),
   })
   isLibarchiveInitialized = true
 
-  return Archive
+  return libarchiveArchiveClass
 }
 
 function getLibarchiveWorkerObjectUrl() {
@@ -448,6 +535,10 @@ function getLibarchiveWorkerObjectUrl() {
 }
 
 function createLibarchiveWorkerSource() {
+  if (!libarchiveWasmUrl || !libarchiveWorkerSource) {
+    throw new Error('libarchive 资源未初始化')
+  }
+
   const wasmBase64 = getDataUrlBase64(libarchiveWasmUrl)
   if (wasmBase64) {
     const workerSourceWithBinary = libarchiveWorkerSource.replace(
@@ -553,7 +644,7 @@ function guessMimeType(fileName: string) {
 }
 
 export async function readImageDimensions(file: File, objectUrl: string) {
-  if ('createImageBitmap' in window) {
+  if ('createImageBitmap' in globalThis) {
     try {
       const bitmap = await createImageBitmap(file)
       const dimensions = {

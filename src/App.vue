@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   ArrowDown,
   ArrowUp,
   Box,
   Delete,
+  Document,
   Download,
   FolderOpened,
   Histogram,
@@ -15,12 +16,25 @@ import {
   Refresh,
   Setting,
   UploadFilled,
+  View,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useWorkspaceStore } from './stores/workspace'
 import { assessCanvasExportRisk, exportCanvasToFile, resolveHighQualityExportPixelRatio } from './utils/canvasExport'
 import { renderLongImageToCanvas } from './utils/canvasRenderer'
+import { getSupportedArchiveFormatLabel, supportedArchiveAccept } from './utils/fileImport'
+import { formatPsbParseError, isTauriDesktopRuntime } from './utils/psbImport'
+import { derivePsbTemplateConfigPatch, matchPsbTemplateLayers } from './utils/psbTemplate'
 import { BUILT_IN_TITLE_FONT_FAMILIES } from './types/workspace'
+import {
+  DEFAULT_PSB_TEMPLATE_LAYER_NAME_CONFIG,
+  type PsbCornerRadius,
+  type PsbLayerNode,
+  type PsbParseErrorDto,
+  type PsbTemplateLayerMatch,
+  type PsbTemplateLayerNameConfig,
+  type PsbTemplateLayerRole,
+} from './types/psb'
 import type { ImportSlot, RowCropRatioRule } from './types/workspace'
 
 const store = useWorkspaceStore()
@@ -38,9 +52,22 @@ const {
   modules,
   moduleDecorationImage,
   progress,
+  psbImport,
+  renderRevision,
   settings,
   hasPendingSettings,
 } = storeToRefs(store)
+
+interface PsbLayerTreeNode extends PsbLayerNode {
+  label: string
+}
+
+interface PsbLayerContextMenuState {
+  visible: boolean
+  x: number
+  y: number
+  layer: PsbLayerNode | null
+}
 
 const importCards: Array<{
   slot: ImportSlot
@@ -71,8 +98,8 @@ const importCards: Array<{
   {
     slot: 'assetsArchive',
     title: '素材压缩包',
-    description: '支持 ZIP',
-    accept: '.zip,application/zip',
+    description: `支持 ${getSupportedArchiveFormatLabel()}`,
+    accept: supportedArchiveAccept,
   },
   {
     slot: 'config',
@@ -100,13 +127,38 @@ const previewScale = ref(0.58)
 const previewCanvas = ref<HTMLCanvasElement | null>(null)
 const isExporting = ref(false)
 const isConfigExporting = ref(false)
+const isPsbTemplateDialogOpen = ref(false)
+const isPsbTemplateGenerating = ref(false)
+const psbTemplateLayerNames = ref<PsbTemplateLayerNameConfig>({
+  ...DEFAULT_PSB_TEMPLATE_LAYER_NAME_CONFIG,
+})
+const psbLayerContextMenu = ref<PsbLayerContextMenuState>({
+  visible: false,
+  x: 0,
+  y: 0,
+  layer: null,
+})
 const hasRenderablePreview = computed(() => estimatedCanvasWidth.value > 0 && estimatedCanvasHeight.value > 0)
-const renderSignature = computed(() =>
-  JSON.stringify({
-    layout: longImageLayout.value,
-    settings: appliedSettings.value,
-  }),
+const canUsePsbImport = computed(() => isTauriDesktopRuntime())
+const psbLayerTree = computed<PsbLayerTreeNode[]>(() => toPsbLayerTree(psbImport.value.result?.layers ?? []))
+const psbLayerTotal = computed(() => countPsbLayers(psbImport.value.result?.layers ?? []))
+const psbMaxDepth = computed(() => getPsbLayerMaxDepth(psbImport.value.result?.layers ?? []))
+const psbTopLayerCount = computed(() => psbImport.value.result?.layers.length ?? 0)
+const psbSourceName = computed(() => getPathFileName(psbImport.value.sourcePath || psbImport.value.result?.source.path || ''))
+const psbFormattedFileSize = computed(() =>
+  psbImport.value.result ? formatFileSize(psbImport.value.result.source.fileSize) : '0 B',
 )
+const psbTemplateMatches = computed<PsbTemplateLayerMatch[]>(() =>
+  psbImport.value.result ? matchPsbTemplateLayers(psbImport.value.result.layers, psbTemplateLayerNames.value) : [],
+)
+const psbTemplateMatchedCount = computed(() => psbTemplateMatches.value.filter((match) => match.matched).length)
+const psbTemplateCanGenerate = computed(
+  () => psbImport.value.status === 'ready' && Boolean(psbImport.value.result && psbImport.value.sourcePath),
+)
+const psbLayerContextMenuStyle = computed(() => ({
+  left: `${psbLayerContextMenu.value.x}px`,
+  top: `${psbLayerContextMenu.value.y}px`,
+}))
 const canvasViewportStyle = computed(() => ({
   width: `${Math.max(1, estimatedCanvasWidth.value * previewScale.value)}px`,
   height: `${Math.max(1, estimatedCanvasHeight.value * previewScale.value)}px`,
@@ -121,15 +173,28 @@ let activeRenderController: AbortController | null = null
 let renderSequence = 0
 
 watch(
-  renderSignature,
+  () => [renderRevision.value, estimatedCanvasWidth.value, estimatedCanvasHeight.value, hasRenderablePreview.value] as const,
   () => {
     void renderPreview()
   },
   { flush: 'post' },
 )
 
+watch(isPsbTemplateDialogOpen, (isOpen) => {
+  if (!isOpen) {
+    closePsbLayerContextMenu()
+  }
+})
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleDocumentMouseDown)
+  document.addEventListener('keydown', handleDocumentKeydown)
+})
+
 onBeforeUnmount(() => {
   activeRenderController?.abort()
+  document.removeEventListener('mousedown', handleDocumentMouseDown)
+  document.removeEventListener('keydown', handleDocumentKeydown)
 })
 
 async function handleFileChange(event: Event, slot: ImportSlot) {
@@ -150,9 +215,147 @@ async function handleDecorationFileChange(event: Event) {
   }
 }
 
+async function handlePsbImport() {
+  if (!canUsePsbImport.value) {
+    ElMessage.warning('PSB/PSD 结构解析需要在桌面端使用')
+    return
+  }
+
+  isPsbTemplateDialogOpen.value = true
+}
+
+async function selectPsbTemplateFile() {
+  try {
+    await store.importPsbFile()
+    if (psbImport.value.status === 'ready') {
+      ElMessage.success('PSB/PSD 结构解析完成')
+    } else if (psbImport.value.status === 'error') {
+      ElMessage.error(psbImport.value.error?.message || 'PSB/PSD 解析失败')
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'PSB/PSD 解析失败'
+    ElMessage.error(message)
+  }
+}
+
+async function generatePsbTemplateConfig() {
+  if (!psbTemplateCanGenerate.value || !psbImport.value.result) {
+    ElMessage.warning('请先选择并解析 PSB/PSD 文件')
+    return
+  }
+
+  try {
+    isPsbTemplateGenerating.value = true
+    const patch = await derivePsbTemplateConfigPatch({
+      sourcePath: psbImport.value.sourcePath,
+      parseResult: psbImport.value.result,
+      matches: psbTemplateMatches.value,
+    })
+    await store.applyPsbTemplateConfigPatch(patch)
+    isPsbTemplateDialogOpen.value = false
+    ElMessage.success('PSB 模板配置已生成并应用')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'PSB 模板配置生成失败'
+    ElMessage.error(message)
+  } finally {
+    isPsbTemplateGenerating.value = false
+  }
+}
+
+function getPsbTemplateRoleLabel(role: PsbTemplateLayerRole) {
+  const labels: Record<PsbTemplateLayerRole, string> = {
+    header: '头图',
+    footer: '尾图',
+    contentContainer: '内容区/模块容器',
+    moduleBackground: '模块背景',
+    moduleTitleDecoration: '模块标题饰图',
+  }
+
+  return labels[role]
+}
+
+function openPsbLayerContextMenu(event: MouseEvent, layer: PsbLayerNode) {
+  const menuWidth = 168
+  const menuHeight = 44
+  const maxX = Math.max(8, window.innerWidth - menuWidth - 8)
+  const maxY = Math.max(8, window.innerHeight - menuHeight - 8)
+
+  psbLayerContextMenu.value = {
+    visible: true,
+    x: Math.max(8, Math.min(event.clientX, maxX)),
+    y: Math.max(8, Math.min(event.clientY, maxY)),
+    layer,
+  }
+}
+
+function closePsbLayerContextMenu() {
+  psbLayerContextMenu.value = {
+    ...psbLayerContextMenu.value,
+    visible: false,
+    layer: null,
+  }
+}
+
+async function copyPsbLayerNameFromMenu() {
+  const layer = psbLayerContextMenu.value.layer
+  if (!layer) {
+    return
+  }
+
+  const layerName = getPsbLayerName(layer)
+  try {
+    await writeTextToClipboard(layerName)
+    ElMessage.success(`已复制图层名称：${layerName}`)
+  } catch {
+    ElMessage.error('复制图层名称失败')
+  } finally {
+    closePsbLayerContextMenu()
+  }
+}
+
+function getPsbLayerName(layer: PsbLayerNode) {
+  return layer.name || layer.id
+}
+
+async function writeTextToClipboard(text: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', 'true')
+  textarea.style.position = 'fixed'
+  textarea.style.left = '-9999px'
+  document.body.appendChild(textarea)
+  textarea.select()
+  const copied = document.execCommand('copy')
+  document.body.removeChild(textarea)
+
+  if (!copied) {
+    throw new Error('Clipboard copy failed')
+  }
+}
+
+function handleDocumentMouseDown(event: MouseEvent) {
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('.psb-layer-context-menu')) {
+    return
+  }
+
+  closePsbLayerContextMenu()
+}
+
+function handleDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closePsbLayerContextMenu()
+  }
+}
+
 function applySettings() {
-  store.applySettings()
-  ElMessage.success('配置已应用到 Canvas 预览')
+  const willRefreshPreview = store.applySettings()
+  ElMessage.success(willRefreshPreview ? '配置已应用到 Canvas 预览' : '配置已应用')
 }
 
 async function renderPreview() {
@@ -236,6 +439,77 @@ function normalizeRowCropRatioRules(rules: RowCropRatioRule[]) {
   }
 
   return Array.from(normalizedRules, ([row, ratio]) => ({ row, ratio })).sort((first, second) => first.row - second.row)
+}
+
+function toPsbLayerTree(layers: PsbLayerNode[]): PsbLayerTreeNode[] {
+  return layers.map((layer) => ({
+    ...layer,
+    label: layer.name || layer.id,
+    children: toPsbLayerTree(layer.children),
+  }))
+}
+
+function countPsbLayers(layers: PsbLayerNode[]): number {
+  return layers.reduce((total, layer) => total + 1 + countPsbLayers(layer.children), 0)
+}
+
+function getPsbLayerMaxDepth(layers: PsbLayerNode[], depth = 1): number {
+  if (layers.length === 0) {
+    return 0
+  }
+
+  return Math.max(...layers.map((layer) => Math.max(depth, getPsbLayerMaxDepth(layer.children, depth + 1))))
+}
+
+function formatFileSize(size: number) {
+  if (!Number.isFinite(size) || size <= 0) {
+    return '0 B'
+  }
+
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let nextSize = size
+  let unitIndex = 0
+  while (nextSize >= 1024 && unitIndex < units.length - 1) {
+    nextSize /= 1024
+    unitIndex += 1
+  }
+
+  return `${nextSize.toFixed(unitIndex === 0 ? 0 : 2)} ${units[unitIndex]}`
+}
+
+function getPathFileName(path: string) {
+  const segments = path.split(/[\\/]/).filter(Boolean)
+  return segments.at(-1) ?? ''
+}
+
+function formatLayerBounds(layer: PsbLayerNode) {
+  const width = Math.max(0, layer.bbox.right - layer.bbox.left)
+  const height = Math.max(0, layer.bbox.bottom - layer.bbox.top)
+  return `${width} × ${height} @ ${layer.bbox.left}, ${layer.bbox.top}`
+}
+
+function formatOpacity(opacity: number) {
+  return `${Math.round((Math.max(0, Math.min(255, opacity)) / 255) * 100)}%`
+}
+
+function formatLayerColor(layer: PsbLayerNode) {
+  return layer.colors.label || layer.colors.fill?.hex || layer.colors.stroke?.hex || layer.colors.text?.hex || ''
+}
+
+function formatCornerRadius(cornerRadius: PsbCornerRadius | null) {
+  if (cornerRadius === null) {
+    return ''
+  }
+
+  if (typeof cornerRadius === 'number') {
+    return `${cornerRadius}px`
+  }
+
+  return `${cornerRadius.topLeft}/${cornerRadius.topRight}/${cornerRadius.bottomRight}/${cornerRadius.bottomLeft}px`
+}
+
+function formatPsbIssue(issue: PsbParseErrorDto) {
+  return formatPsbParseError(issue)
 }
 
 async function exportLongImage() {
@@ -369,6 +643,39 @@ async function exportConfigFile() {
               :closable="false"
               show-icon
               :title="errors[0]"
+            />
+          </section>
+
+          <section class="section-block psb-section">
+            <div class="section-title">
+              <el-icon><Document /></el-icon>
+              <h2>PSB 解析</h2>
+            </div>
+            <button
+              class="psb-import-card"
+              :class="{ 'is-ready': psbImport.status === 'ready', 'is-error': psbImport.status === 'error' }"
+              type="button"
+              :disabled="!canUsePsbImport"
+              @click="handlePsbImport"
+            >
+              <span class="import-card__icon">
+                <el-icon><Document /></el-icon>
+              </span>
+              <span>
+                <strong>PSB 模板配置</strong>
+                <small>{{ psbSourceName || (canUsePsbImport ? '打开弹窗生成长图配置' : '桌面端可用') }}</small>
+              </span>
+              <el-icon v-if="psbImport.isParsing" class="psb-import-card__status"><Refresh /></el-icon>
+            </button>
+            <p class="psb-boundary">配置生成会直接应用可解析字段，未命中的字段保留当前值。</p>
+
+            <el-alert
+              v-if="psbImport.error"
+              class="inline-alert"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="formatPsbIssue(psbImport.error)"
             />
           </section>
 
@@ -725,5 +1032,155 @@ async function exportConfigFile() {
         </footer>
       </section>
     </main>
+
+    <el-dialog
+      v-model="isPsbTemplateDialogOpen"
+      class="psb-template-dialog"
+      title="PSB 模板配置"
+      width="1080px"
+      :close-on-click-modal="!isPsbTemplateGenerating && !psbImport.isParsing"
+    >
+      <div class="psb-template-dialog__body">
+        <section class="psb-template-tree-panel">
+          <div class="psb-tree-block__header">
+            <span>图层树</span>
+            <small v-if="psbImport.result">
+              顶层 {{ psbTopLayerCount }} · 总图层 {{ psbLayerTotal }} · 最大层级 {{ psbMaxDepth }}
+            </small>
+            <small v-else>选择文件后显示</small>
+          </div>
+          <el-tree
+            v-if="psbLayerTree.length > 0"
+            class="psb-layer-tree"
+            :data="psbLayerTree"
+            node-key="id"
+            :props="{ label: 'label', children: 'children' }"
+            :expand-on-click-node="false"
+          >
+            <template #default="{ data }">
+              <div class="psb-layer-node" @contextmenu.prevent.stop="openPsbLayerContextMenu($event, data)">
+                <div class="psb-layer-node__main">
+                  <span class="psb-layer-name">{{ data.name || data.id }}</span>
+                  <span class="psb-layer-meta">{{ formatLayerBounds(data) }}</span>
+                </div>
+                <div class="psb-layer-node__badges">
+                  <el-tag size="small" :type="data.visible ? 'success' : 'info'" effect="plain">
+                    <el-icon><View /></el-icon>
+                    {{ data.visible ? '可见' : '隐藏' }}
+                  </el-tag>
+                  <el-tag size="small" effect="plain">{{ formatOpacity(data.opacity) }}</el-tag>
+                  <el-tag v-if="formatLayerColor(data)" size="small" type="warning" effect="plain">
+                    {{ formatLayerColor(data) }}
+                  </el-tag>
+                  <el-tag v-if="formatCornerRadius(data.shape.cornerRadius)" size="small" type="primary" effect="plain">
+                    R {{ formatCornerRadius(data.shape.cornerRadius) }}
+                  </el-tag>
+                </div>
+              </div>
+            </template>
+          </el-tree>
+          <el-empty v-else description="未识别到图层" :image-size="64" />
+        </section>
+
+        <div class="psb-template-config-panel">
+          <section class="psb-template-file">
+            <div class="psb-template-file__summary">
+              <span class="import-card__icon">
+                <el-icon><Document /></el-icon>
+              </span>
+              <span>
+                <strong>{{ psbSourceName || '尚未选择 PSB/PSD 文件' }}</strong>
+                <small v-if="psbImport.result">
+                  {{ psbImport.result.document.format }} · {{ psbImport.result.document.width }} ×
+                  {{ psbImport.result.document.height }} · {{ psbFormattedFileSize }}
+                </small>
+                <small v-else>选择文件后会立即解析结构</small>
+              </span>
+            </div>
+            <el-button :icon="Document" :loading="psbImport.isParsing" @click="selectPsbTemplateFile">
+              选择 PSB/PSD
+            </el-button>
+          </section>
+
+          <el-alert
+            v-if="psbImport.error"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="formatPsbIssue(psbImport.error)"
+          />
+
+          <el-form label-position="top" class="psb-template-form">
+            <div class="psb-template-form__grid">
+              <el-form-item label="头图图层名称">
+                <el-input v-model="psbTemplateLayerNames.header" />
+              </el-form-item>
+              <el-form-item label="尾图图层名称">
+                <el-input v-model="psbTemplateLayerNames.footer" />
+              </el-form-item>
+              <el-form-item label="内容区/模块容器图层名称">
+                <el-input v-model="psbTemplateLayerNames.contentContainer" />
+              </el-form-item>
+              <el-form-item label="模块背景图层名称">
+                <el-input v-model="psbTemplateLayerNames.moduleBackground" />
+              </el-form-item>
+              <el-form-item label="模块标题饰图图层名称">
+                <el-input v-model="psbTemplateLayerNames.moduleTitleDecoration" />
+              </el-form-item>
+            </div>
+          </el-form>
+
+          <section class="psb-template-matches">
+            <div class="psb-template-matches__header">
+              <span>匹配结果</span>
+              <small>{{ psbTemplateMatchedCount }} / {{ psbTemplateMatches.length }} 命中</small>
+            </div>
+            <div v-if="psbTemplateMatches.length > 0" class="psb-template-match-list">
+              <div
+                v-for="match in psbTemplateMatches"
+                :key="match.role"
+                class="psb-template-match"
+                :class="{ 'is-matched': match.matched }"
+              >
+                <span>{{ getPsbTemplateRoleLabel(match.role) }}</span>
+                <strong>{{ match.layerName || '保留当前值' }}</strong>
+              </div>
+            </div>
+            <el-empty v-else description="解析 PSB/PSD 后显示图层匹配结果" :image-size="56" />
+          </section>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="psb-template-dialog__footer">
+          <el-button :disabled="isPsbTemplateGenerating" @click="isPsbTemplateDialogOpen = false">取消</el-button>
+          <el-button :icon="Document" :loading="psbImport.isParsing" @click="selectPsbTemplateFile">
+            选择 PSB/PSD
+          </el-button>
+          <el-button
+            type="primary"
+            :icon="MagicStick"
+            :loading="isPsbTemplateGenerating"
+            :disabled="!psbTemplateCanGenerate"
+            @click="generatePsbTemplateConfig"
+          >
+            生成并应用配置
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <div
+      v-if="psbLayerContextMenu.visible"
+      class="psb-layer-context-menu"
+      :style="psbLayerContextMenuStyle"
+      role="menu"
+      @click.stop
+      @contextmenu.prevent
+    >
+      <button class="psb-layer-context-menu__item" type="button" role="menuitem" @click="copyPsbLayerNameFromMenu">
+        复制图层名称
+      </button>
+    </div>
   </el-config-provider>
 </template>

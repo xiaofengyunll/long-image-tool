@@ -8,11 +8,22 @@ package-lock.json
 pnpm-debug.log*
 lerna-debug.log*
 
+# Env
+.env
+.env.*
+!.env.example
+
 node_modules
 dist
 dist-single
 dist-ssr
+*.tsbuildinfo
 *.local
+
+# PSB Forge embedded Rust crate
+psb-forge/.git/
+psb-forge/target/
+psb-forge/素材/
 
 # Editor directories and files
 .vscode/*

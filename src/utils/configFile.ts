@@ -1,4 +1,12 @@
 import type { ConfigImagePayload, TemplateImage, WorkspaceConfigFile } from '../types/workspace'
+import { normalizeImportedSettings } from './settings'
+
+const BYTES_PER_MIB = 1024 * 1024
+const MAX_CONFIG_FILE_BYTES = 30 * BYTES_PER_MIB
+const MAX_CONFIG_IMAGE_PAYLOAD_BYTES = 10 * BYTES_PER_MIB
+const MAX_CONFIG_IMAGE_SIDE = 32_767
+const MAX_CONFIG_IMAGE_PIXELS = 160_000_000
+const ALLOWED_CONFIG_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
 export async function templateImageToConfigPayload(image: TemplateImage): Promise<ConfigImagePayload> {
   const response = await fetch(image.objectUrl)
@@ -15,20 +23,14 @@ export async function templateImageToConfigPayload(image: TemplateImage): Promis
 }
 
 export async function configPayloadToTemplateImage(payload: ConfigImagePayload): Promise<TemplateImage> {
-  if (!payload.dataUrl.startsWith('data:')) {
-    throw new Error(`配置文件中的图片 ${payload.name || ''} 数据无效`)
-  }
-
-  const blob = dataUrlToBlob(payload.dataUrl, payload.type)
-  const dimensions =
-    payload.width > 0 && payload.height > 0
-      ? { width: payload.width, height: payload.height }
-      : await readDataUrlImageDimensions(payload.dataUrl, payload.name)
+  const validatedPayload = validateConfigImagePayloadStructure(payload, payload.name || 'template-image')
+  const blob = dataUrlToBlob(validatedPayload.dataUrl, validatedPayload.type, validatedPayload.name)
+  const dimensions = await readDataUrlImageDimensions(validatedPayload.dataUrl, validatedPayload.name, blob)
 
   return {
-    name: payload.name || 'template-image',
-    type: payload.type || blob.type || 'application/octet-stream',
-    size: blob.size || payload.size || 0,
+    name: validatedPayload.name || 'template-image',
+    type: validatedPayload.type || blob.type,
+    size: blob.size || validatedPayload.size || 0,
     width: dimensions.width,
     height: dimensions.height,
     objectUrl: URL.createObjectURL(blob),
@@ -36,18 +38,54 @@ export async function configPayloadToTemplateImage(payload: ConfigImagePayload):
 }
 
 export async function readWorkspaceConfigFile(file: File): Promise<WorkspaceConfigFile> {
-  const text = await file.text()
-  const parsedConfig = JSON.parse(text) as Partial<WorkspaceConfigFile>
+  if (file.size > MAX_CONFIG_FILE_BYTES) {
+    throw new Error(`配置文件过大，最大支持 ${MAX_CONFIG_FILE_BYTES / BYTES_PER_MIB} MB`)
+  }
 
-  if (parsedConfig.version !== 1) {
+  const text = await file.text()
+  let parsedConfig: unknown
+
+  try {
+    parsedConfig = JSON.parse(text)
+  } catch {
+    throw new Error('配置文件不是有效 JSON')
+  }
+
+  return validateWorkspaceConfigFile(parsedConfig)
+}
+
+async function validateWorkspaceConfigFile(value: unknown): Promise<WorkspaceConfigFile> {
+  if (!isRecord(value)) {
+    throw new Error('配置文件结构无效')
+  }
+
+  if (value.version !== 1) {
     throw new Error('配置文件版本不受支持')
   }
 
-  if (!parsedConfig.headerImage || !parsedConfig.footerImage || !parsedConfig.settings) {
+  if (!value.headerImage || !value.footerImage || !value.settings) {
     throw new Error('配置文件缺少头图、尾图或样式配置')
   }
 
-  return parsedConfig as WorkspaceConfigFile
+  if (!isRecord(value.settings)) {
+    throw new Error('配置文件样式配置结构无效')
+  }
+
+  const headerImage = await validateConfigImagePayload(value.headerImage, '头图')
+  const footerImage = await validateConfigImagePayload(value.footerImage, '尾图')
+  const moduleHeaderDecorationImage =
+    value.moduleHeaderDecorationImage === null || value.moduleHeaderDecorationImage === undefined
+      ? null
+      : await validateConfigImagePayload(value.moduleHeaderDecorationImage, '模块装饰图')
+
+  return {
+    version: 1,
+    exportedAt: typeof value.exportedAt === 'string' ? value.exportedAt : '',
+    headerImage,
+    footerImage,
+    moduleHeaderDecorationImage,
+    settings: normalizeImportedSettings(value.settings),
+  }
 }
 
 export function downloadWorkspaceConfigFile(config: WorkspaceConfigFile, fileName: string) {
@@ -91,33 +129,153 @@ function blobToDataUrl(blob: Blob) {
   })
 }
 
-function dataUrlToBlob(dataUrl: string, fallbackType: string) {
-  const [metadata, base64Data] = dataUrl.split(',')
-  if (!metadata || !base64Data) {
-    throw new Error('配置文件中的图片数据格式无效')
+async function validateConfigImagePayload(value: unknown, label: string): Promise<ConfigImagePayload> {
+  const payload = validateConfigImagePayloadStructure(value, label)
+  await readDataUrlImageDimensions(payload.dataUrl, payload.name)
+  return payload
+}
+
+function validateConfigImagePayloadStructure(value: unknown, label: string): ConfigImagePayload {
+  if (!isRecord(value)) {
+    throw new Error(`配置文件中的${label}结构无效`)
   }
 
-  const mimeType = metadata.match(/^data:([^;]+);base64$/)?.[1] || fallbackType || 'application/octet-stream'
-  const binary = window.atob(base64Data)
+  const name = typeof value.name === 'string' && value.name.trim() ? value.name : label
+  const dataUrl = typeof value.dataUrl === 'string' ? value.dataUrl : ''
+  const parsedDataUrl = parseImageDataUrl(dataUrl, name)
+  const payloadType = typeof value.type === 'string' ? value.type : ''
+  const normalizedType = payloadType && ALLOWED_CONFIG_IMAGE_TYPES.has(payloadType) ? payloadType : parsedDataUrl.mimeType
+  const size = normalizeNonNegativeNumber(value.size)
+  const width = normalizeNonNegativeNumber(value.width)
+  const height = normalizeNonNegativeNumber(value.height)
+
+  if (!ALLOWED_CONFIG_IMAGE_TYPES.has(normalizedType)) {
+    throw new Error(`配置文件中的图片 ${name} 类型 ${normalizedType || '未知'} 不受支持`)
+  }
+
+  if (parsedDataUrl.byteLength > MAX_CONFIG_IMAGE_PAYLOAD_BYTES) {
+    throw new Error(`配置文件中的图片 ${name} 数据过大，单张最大支持 ${MAX_CONFIG_IMAGE_PAYLOAD_BYTES / BYTES_PER_MIB} MB`)
+  }
+
+  if (width > MAX_CONFIG_IMAGE_SIDE || height > MAX_CONFIG_IMAGE_SIDE || width * height > MAX_CONFIG_IMAGE_PIXELS) {
+    throw new Error(`配置文件中的图片 ${name} 尺寸过大`)
+  }
+
+  return {
+    name,
+    type: normalizedType,
+    size: size || parsedDataUrl.byteLength,
+    width,
+    height,
+    dataUrl,
+  }
+}
+
+function dataUrlToBlob(dataUrl: string, fallbackType: string, label: string) {
+  const { base64Data, mimeType } = parseImageDataUrl(dataUrl, label)
+  const binary = decodeBase64(base64Data, label)
   const bytes = new Uint8Array(binary.length)
 
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index)
   }
 
-  return new Blob([bytes], { type: mimeType })
+  return new Blob([bytes], { type: fallbackType || mimeType })
 }
 
-function readDataUrlImageDimensions(dataUrl: string, fileName: string) {
+async function readDataUrlImageDimensions(dataUrl: string, fileName: string, imageBlob?: Blob) {
+  const blob = imageBlob ?? dataUrlToBlob(dataUrl, '', fileName)
+  if (typeof globalThis.createImageBitmap === 'function') {
+    try {
+      const bitmap = await globalThis.createImageBitmap(blob)
+      const dimensions = {
+        width: bitmap.width,
+        height: bitmap.height,
+      }
+      bitmap.close()
+      validateDecodedImageDimensions(dimensions, fileName)
+      return dimensions
+    } catch {
+      if (typeof Image !== 'function') {
+        throw new Error(`配置文件中的图片 ${fileName || '未命名图片'} 无法解码`)
+      }
+    }
+  }
+
   return new Promise<{ width: number; height: number }>((resolve, reject) => {
     const image = new Image()
     image.onload = () => {
-      resolve({
+      const dimensions = {
         width: image.naturalWidth,
         height: image.naturalHeight,
-      })
+      }
+      try {
+        validateDecodedImageDimensions(dimensions, fileName)
+        resolve(dimensions)
+      } catch (error) {
+        reject(error)
+      }
     }
-    image.onerror = () => reject(new Error(`无法读取配置图片尺寸：${fileName || '未命名图片'}`))
+    image.onerror = () => reject(new Error(`配置文件中的图片 ${fileName || '未命名图片'} 无法解码`))
     image.src = dataUrl
   })
+}
+
+function validateDecodedImageDimensions(dimensions: { width: number; height: number }, fileName: string) {
+  if (dimensions.width <= 0 || dimensions.height <= 0) {
+    throw new Error(`配置文件中的图片 ${fileName || '未命名图片'} 无法解码`)
+  }
+
+  if (
+    dimensions.width > MAX_CONFIG_IMAGE_SIDE ||
+    dimensions.height > MAX_CONFIG_IMAGE_SIDE ||
+    dimensions.width * dimensions.height > MAX_CONFIG_IMAGE_PIXELS
+  ) {
+    throw new Error(`配置文件中的图片 ${fileName || '未命名图片'} 尺寸过大`)
+  }
+}
+
+function parseImageDataUrl(dataUrl: string, label: string) {
+  const match = /^data:([^;,]+);base64,([^,]*)$/.exec(dataUrl)
+  if (!match) {
+    throw new Error(`配置文件中的图片 ${label} 数据格式无效`)
+  }
+
+  const mimeType = match[1].toLowerCase()
+  if (!ALLOWED_CONFIG_IMAGE_TYPES.has(mimeType)) {
+    throw new Error(`配置文件中的图片 ${label} 类型 ${mimeType} 不受支持`)
+  }
+
+  const base64Data = match[2]
+  if (!base64Data) {
+    throw new Error(`配置文件中的图片 ${label} base64 数据无效`)
+  }
+
+  const binary = decodeBase64(base64Data, label)
+
+  return {
+    mimeType,
+    base64Data,
+    byteLength: binary.length,
+  }
+}
+
+function decodeBase64(base64Data: string, label: string) {
+  try {
+    const binary = globalThis.atob(base64Data)
+    if (globalThis.btoa(binary).replace(/=+$/, '') !== base64Data.replace(/=+$/, '')) {
+      throw new Error('base64 round trip failed')
+    }
+    return binary
+  } catch {
+    throw new Error(`配置文件中的图片 ${label} base64 数据无效`)
+  }
+}
+
+function normalizeNonNegativeNumber(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }

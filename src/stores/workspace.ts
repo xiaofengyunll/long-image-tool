@@ -3,8 +3,9 @@ import { defineStore } from 'pinia'
 import {
   filesToNormalizedAssets,
   getArchiveFormatLabel,
+  getUnsupportedArchiveMessage,
   isSupportedImageFile,
-  isZipFile,
+  isSupportedArchiveFile,
   parseArchiveToNormalizedAssets,
   parseAssets,
   readImageDimensions,
@@ -15,134 +16,31 @@ import {
   readWorkspaceConfigFile,
   templateImageToConfigPayload,
 } from '../utils/configFile'
+import { normalizePsbImportError, parsePsb, selectPsbFile } from '../utils/psbImport'
+import {
+  areModuleDraftsEqual,
+  areRenderSettingsEqual,
+  areSettingsEqual,
+  cloneModules,
+  cloneSettings,
+  createDefaultSettings,
+  DEFAULT_JPEG_QUALITY,
+  normalizeImportedSettings,
+} from '../utils/settings'
 import { clearCanvasImageCache } from '../utils/canvasRenderer'
 import { computeLongImageLayout } from '../utils/layout'
 import type {
   AssetImportStats,
   DecorationImage,
-  EdgeSpacing,
   ImportedFileSummary,
   ImportSlot,
-  ModuleBorderStyle,
   ModuleItem,
   RenderProgress,
-  RowCropRatioRule,
   TemplateImage,
   WorkspaceConfigFile,
   WorkspaceSettings,
 } from '../types/workspace'
-import { BUILT_IN_TITLE_FONT_FAMILIES } from '../types/workspace'
-
-type LegacyRowCropRatios = WorkspaceSettings['rowCropRatios'] | Record<string, unknown> | string | null | undefined
-type ImportedWorkspaceSettings = Partial<Omit<WorkspaceSettings, 'rowCropRatios' | 'titleFontFamily'>> & {
-  titleFontFamily?: unknown
-  rowCropRatios?: LegacyRowCropRatios
-}
-
-const DEFAULT_TITLE_FONT_FAMILY = BUILT_IN_TITLE_FONT_FAMILIES[0]
-const DEFAULT_JPEG_QUALITY = 1
-const MODULE_BORDER_STYLES: ModuleBorderStyle[] = ['solid', 'dashed', 'dotted', 'none']
-
-const createDefaultSettings = (): WorkspaceSettings => ({
-  backgroundColor: '#f5f7fb',
-  padding: {
-    top: 0,
-    right: 24,
-    bottom: 0,
-    left: 24,
-  },
-  headerModuleGap: 0,
-  moduleFooterGap: 0,
-  footerPadding: {
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  },
-  moduleGap: 32,
-  modulePadding: {
-    top: 16,
-    right: 16,
-    bottom: 16,
-    left: 16,
-  },
-  moduleRadius: 8,
-  moduleBackgroundColor: '#ffffff',
-  moduleBorderEnabled: false,
-  moduleBorderColor: '#d9e3ee',
-  moduleBorderWidth: 1,
-  moduleBorderStyle: 'solid',
-  moduleHeaderDecorationFit: 'contain',
-  titleColor: '#20242a',
-  titleFontFamily: DEFAULT_TITLE_FONT_FAMILY,
-  titleFontSize: 28,
-  titleHeight: 64,
-  titleBackgroundColor: '#e7f1ff',
-  titleRadius: 8,
-  columns: 2,
-  imageWidth: 320,
-  imageGap: 8,
-  imageRadius: 6,
-  rowCropRatios: [],
-  exportFormat: 'png',
-  exportFileName: 'activity-long-image',
-  configExportFileName: 'long-image-config',
-  jpegQuality: DEFAULT_JPEG_QUALITY,
-})
-
-const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings => ({
-  backgroundColor: settings.backgroundColor,
-  padding: cloneSpacing(settings.padding),
-  headerModuleGap: settings.headerModuleGap,
-  moduleFooterGap: settings.moduleFooterGap,
-  footerPadding: cloneSpacing(settings.footerPadding),
-  moduleGap: settings.moduleGap,
-  modulePadding: cloneSpacing(settings.modulePadding),
-  moduleRadius: settings.moduleRadius,
-  moduleBackgroundColor: settings.moduleBackgroundColor,
-  moduleBorderEnabled: settings.moduleBorderEnabled,
-  moduleBorderColor: settings.moduleBorderColor,
-  moduleBorderWidth: settings.moduleBorderWidth,
-  moduleBorderStyle: settings.moduleBorderStyle,
-  moduleHeaderDecorationFit: settings.moduleHeaderDecorationFit,
-  titleColor: settings.titleColor,
-  titleFontFamily: settings.titleFontFamily,
-  titleFontSize: settings.titleFontSize,
-  titleHeight: settings.titleHeight,
-  titleBackgroundColor: settings.titleBackgroundColor,
-  titleRadius: settings.titleRadius,
-  columns: settings.columns,
-  imageWidth: settings.imageWidth,
-  imageGap: settings.imageGap,
-  imageRadius: settings.imageRadius,
-  rowCropRatios: settings.rowCropRatios.map((rule) => ({ ...rule })),
-  exportFormat: settings.exportFormat,
-  exportFileName: settings.exportFileName,
-  configExportFileName: settings.configExportFileName,
-  jpegQuality: settings.jpegQuality,
-})
-
-const cloneSpacing = (spacing: EdgeSpacing): EdgeSpacing => ({
-  top: spacing.top,
-  right: spacing.right,
-  bottom: spacing.bottom,
-  left: spacing.left,
-})
-
-const cloneModules = (modules: ModuleItem[]): ModuleItem[] =>
-  modules.map((moduleItem) => ({
-    ...moduleItem,
-    images: moduleItem.images.map((image) => ({ ...image })),
-  }))
-
-const getModuleDraftSignature = (modules: ModuleItem[]) =>
-  JSON.stringify(
-    modules.map((moduleItem) => ({
-      id: moduleItem.id,
-      order: moduleItem.order,
-      title: moduleItem.title,
-    })),
-  )
+import type { PsbImportState, PsbTemplateConfigPatch } from '../types/psb'
 
 const formatTime = () =>
   new Intl.DateTimeFormat('zh-CN', {
@@ -187,6 +85,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const errors = ref<string[]>([])
   const moduleCount = ref(0)
   const imageCount = ref(0)
+  const renderRevision = ref(0)
+  const psbImport = reactive<PsbImportState>({
+    sourcePath: '',
+    result: null,
+    warnings: [],
+    error: null,
+    parsedAt: null,
+    isParsing: false,
+    status: 'idle',
+  })
 
   const longImageLayout = computed(() =>
     computeLongImageLayout({
@@ -204,9 +112,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const hasRequiredImages = computed(() => Boolean(headerImage.value && footerImage.value))
   const hasPendingSettings = computed(
     () =>
-      JSON.stringify(settings) !== JSON.stringify(appliedSettings) ||
+      !areSettingsEqual(settings, appliedSettings) ||
       moduleDecorationImage.value?.objectUrl !== appliedModuleDecorationImage.value?.objectUrl ||
-      getModuleDraftSignature(modules.value) !== getModuleDraftSignature(appliedModules.value),
+      !areModuleDraftsEqual(modules.value, appliedModules.value),
   )
 
   async function importTemplateImage(slot: 'header' | 'footer', files: FileList | File[] | null) {
@@ -250,6 +158,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         count: 1,
         updatedAt: formatTime(),
       }
+      bumpRenderRevision()
 
       progress.stage = hasRequiredImages.value ? 'ready' : 'importing'
       progress.percent = hasRequiredImages.value ? 35 : 18
@@ -281,10 +190,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
 
     const firstFile = files[0]
-    if (!isZipFile(firstFile)) {
-      setError(getArchiveFormatLabel(firstFile) === 'ZIP'
-        ? `${firstFile.name} 不是有效的 ZIP 压缩包`
-        : `${firstFile.name} 是 ${getArchiveFormatLabel(firstFile)} 格式，当前仅支持 ZIP 格式，请转换后重试`)
+    if (!isSupportedArchiveFile(firstFile)) {
+      setError(getUnsupportedArchiveMessage(firstFile))
       return
     }
 
@@ -343,7 +250,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
     try {
       const config = await readWorkspaceConfigFile(firstFile)
-      const nextSettings = normalizeImportedSettings(config.settings)
+      const nextSettings = config.settings
       nextHeaderImage = await configPayloadToTemplateImage(config.headerImage)
       nextFooterImage = await configPayloadToTemplateImage(config.footerImage)
       nextDecorationImage = config.moduleHeaderDecorationImage
@@ -365,6 +272,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       imports.header = createTemplateSummary(nextHeaderImage)
       imports.footer = createTemplateSummary(nextFooterImage)
       clearCanvasImageCache()
+      bumpRenderRevision()
 
       progress.stage = 'rendering'
       progress.percent = 35
@@ -372,6 +280,45 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     } catch (error) {
       releaseUniqueImages([nextHeaderImage, nextFooterImage, nextDecorationImage])
       setError(error instanceof Error ? error.message : '历史配置导入失败')
+    }
+  }
+
+  async function importPsbFile() {
+    const selectedPath = await selectPsbFile()
+    if (!selectedPath) {
+      return
+    }
+
+    await parseSelectedPsb(selectedPath)
+  }
+
+  async function parseSelectedPsb(path: string) {
+    psbImport.sourcePath = path
+    psbImport.result = null
+    psbImport.warnings = []
+    psbImport.error = null
+    psbImport.parsedAt = null
+    psbImport.isParsing = true
+    psbImport.status = 'parsing'
+
+    try {
+      const result = await parsePsb(path)
+      psbImport.result = result
+      psbImport.warnings = result.warnings
+      psbImport.error = null
+      psbImport.parsedAt = formatTime()
+      psbImport.status = 'ready'
+    } catch (error) {
+      const normalizedError = normalizePsbImportError(error)
+      psbImport.error = normalizedError.dto ?? {
+        code: 'PSB_PARSE_FAILED',
+        section: 'Frontend',
+        offset: 0,
+        message: normalizedError.message,
+      }
+      psbImport.status = 'error'
+    } finally {
+      psbImport.isParsing = false
     }
   }
 
@@ -406,6 +353,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function applySettings() {
     const normalizedSettings = normalizeImportedSettings(settings)
+    const shouldRefreshPreview =
+      !areRenderSettingsEqual(appliedSettings, normalizedSettings) ||
+      !areModuleDraftsEqual(appliedModules.value, modules.value) ||
+      appliedModuleDecorationImage.value?.objectUrl !== moduleDecorationImage.value?.objectUrl
+
     Object.assign(settings, cloneSettings(normalizedSettings))
     Object.assign(appliedSettings, cloneSettings(normalizedSettings))
     appliedModules.value = cloneModules(modules.value)
@@ -413,10 +365,84 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       releaseImageIfUnused(appliedModuleDecorationImage.value, moduleDecorationImage.value)
       appliedModuleDecorationImage.value = moduleDecorationImage.value
     }
+    if (shouldRefreshPreview) {
+      bumpRenderRevision()
+      progress.stage = 'rendering'
+      progress.percent = 5
+      progress.message = '配置已应用，正在渲染 Canvas 预览'
+    } else {
+      progress.stage = 'ready'
+      progress.percent = 100
+      progress.message = '配置已应用'
+    }
 
-    progress.stage = 'rendering'
-    progress.percent = 5
-    progress.message = '配置已应用，正在渲染 Canvas 预览'
+    return shouldRefreshPreview
+  }
+
+  async function applyPsbTemplateConfigPatch(patch: PsbTemplateConfigPatch) {
+    const nextSettings = normalizeImportedSettings({
+      ...settings,
+      ...patch.settings,
+    })
+    let nextHeaderImage: TemplateImage | null = null
+    let nextFooterImage: TemplateImage | null = null
+    let nextDecorationImage: TemplateImage | null = null
+
+    try {
+      nextHeaderImage = patch.headerImage ? await configPayloadToTemplateImage(patch.headerImage) : null
+      nextFooterImage = patch.footerImage ? await configPayloadToTemplateImage(patch.footerImage) : null
+      nextDecorationImage = patch.moduleHeaderDecorationImage
+        ? await configPayloadToTemplateImage(patch.moduleHeaderDecorationImage)
+        : null
+    } catch (error) {
+      releaseUniqueImages([nextHeaderImage, nextFooterImage, nextDecorationImage])
+      throw error
+    }
+
+    const shouldRefreshPreview =
+      !areRenderSettingsEqual(appliedSettings, nextSettings) ||
+      Boolean(nextHeaderImage) ||
+      Boolean(nextFooterImage) ||
+      Boolean(nextDecorationImage)
+    const replacedImages: Array<TemplateImage | null> = []
+
+    Object.assign(settings, cloneSettings(nextSettings))
+    Object.assign(appliedSettings, cloneSettings(nextSettings))
+
+    if (nextHeaderImage) {
+      replacedImages.push(headerImage.value)
+      headerImage.value = nextHeaderImage
+      imports.header = createTemplateSummary(nextHeaderImage)
+    }
+
+    if (nextFooterImage) {
+      replacedImages.push(footerImage.value)
+      footerImage.value = nextFooterImage
+      imports.footer = createTemplateSummary(nextFooterImage)
+    }
+
+    if (nextDecorationImage) {
+      replacedImages.push(moduleDecorationImage.value, appliedModuleDecorationImage.value)
+      moduleDecorationImage.value = nextDecorationImage
+      appliedModuleDecorationImage.value = nextDecorationImage
+    }
+
+    if (replacedImages.length > 0) {
+      releaseUniqueImages(replacedImages)
+    }
+
+    if (shouldRefreshPreview) {
+      bumpRenderRevision()
+      progress.stage = 'rendering'
+      progress.percent = 5
+      progress.message = 'PSB 模板配置已应用，正在渲染 Canvas 预览'
+    } else {
+      progress.stage = 'ready'
+      progress.percent = 100
+      progress.message = 'PSB 模板配置已应用'
+    }
+
+    return shouldRefreshPreview
   }
 
   function updateRenderProgress(percent: number, message: string) {
@@ -448,6 +474,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     moduleDecorationImage.value = null
     appliedModuleDecorationImage.value = null
     clearCanvasImageCache()
+    bumpRenderRevision()
     progress.stage = 'idle'
     progress.percent = 0
     progress.message = '已恢复默认配置'
@@ -579,15 +606,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
 
       if (result.modules.length === 0) {
+        bumpRenderRevision()
         setError('未识别到有效模块图片，请确认图片位于第一层模块文件夹内')
         return
       }
+      bumpRenderRevision()
 
       progress.stage = 'ready'
       progress.percent = 100
       progress.message = `已识别 ${result.modules.length} 个模块、${result.imageFiles} 张图片`
     } catch (error) {
       releaseModules()
+      bumpRenderRevision()
       setError(error instanceof Error ? error.message : '素材解析失败')
     }
   }
@@ -652,135 +682,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }))
   }
 
-  function normalizeImportedSettings(importedSettings: ImportedWorkspaceSettings) {
-    const defaults = createDefaultSettings()
-
-    return cloneSettings({
-      backgroundColor: stringOrDefault(importedSettings.backgroundColor, defaults.backgroundColor),
-      padding: normalizePagePadding(importedSettings.padding, defaults.padding),
-      headerModuleGap: nonNegativeNumberOrDefault(importedSettings.headerModuleGap, defaults.headerModuleGap),
-      moduleFooterGap: nonNegativeNumberOrDefault(importedSettings.moduleFooterGap, defaults.moduleFooterGap),
-      footerPadding: normalizeSpacing(importedSettings.footerPadding, defaults.footerPadding),
-      moduleGap: nonNegativeNumberOrDefault(importedSettings.moduleGap, defaults.moduleGap),
-      modulePadding: normalizeSpacing(importedSettings.modulePadding, defaults.modulePadding),
-      moduleRadius: nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadius),
-      moduleBackgroundColor: stringOrDefault(importedSettings.moduleBackgroundColor, defaults.moduleBackgroundColor),
-      moduleBorderEnabled: importedSettings.moduleBorderEnabled === true,
-      moduleBorderColor: stringOrDefault(importedSettings.moduleBorderColor, defaults.moduleBorderColor),
-      moduleBorderWidth: nonNegativeNumberOrDefault(importedSettings.moduleBorderWidth, defaults.moduleBorderWidth),
-      moduleBorderStyle: normalizeModuleBorderStyle(importedSettings.moduleBorderStyle, defaults.moduleBorderStyle),
-      moduleHeaderDecorationFit: 'contain',
-      titleColor: stringOrDefault(importedSettings.titleColor, defaults.titleColor),
-      titleFontFamily: normalizeTitleFontFamily(importedSettings.titleFontFamily, defaults.titleFontFamily),
-      titleFontSize: nonNegativeNumberOrDefault(importedSettings.titleFontSize, defaults.titleFontSize),
-      titleHeight: nonNegativeNumberOrDefault(importedSettings.titleHeight, defaults.titleHeight),
-      titleBackgroundColor: stringOrDefault(importedSettings.titleBackgroundColor, defaults.titleBackgroundColor),
-      titleRadius: nonNegativeNumberOrDefault(importedSettings.titleRadius, defaults.titleRadius),
-      columns: Math.max(1, Math.floor(nonNegativeNumberOrDefault(importedSettings.columns, defaults.columns))),
-      imageWidth: nonNegativeNumberOrDefault(importedSettings.imageWidth, defaults.imageWidth),
-      imageGap: nonNegativeNumberOrDefault(importedSettings.imageGap, defaults.imageGap),
-      imageRadius: nonNegativeNumberOrDefault(importedSettings.imageRadius, defaults.imageRadius),
-      rowCropRatios: normalizeRowCropRatios(importedSettings.rowCropRatios),
-      exportFormat: importedSettings.exportFormat === 'jpg' ? 'jpg' : 'png',
-      exportFileName: stringOrDefault(importedSettings.exportFileName, defaults.exportFileName),
-      configExportFileName: stringOrDefault(importedSettings.configExportFileName, defaults.configExportFileName),
-      jpegQuality: DEFAULT_JPEG_QUALITY,
-    })
-  }
-
-  function normalizeSpacing(spacing: Partial<EdgeSpacing> | null | undefined, defaults: EdgeSpacing) {
-    return {
-      top: nonNegativeNumberOrDefault(spacing?.top, defaults.top),
-      right: nonNegativeNumberOrDefault(spacing?.right, defaults.right),
-      bottom: nonNegativeNumberOrDefault(spacing?.bottom, defaults.bottom),
-      left: nonNegativeNumberOrDefault(spacing?.left, defaults.left),
-    }
-  }
-
-  function normalizePagePadding(spacing: Partial<EdgeSpacing> | null | undefined, defaults: EdgeSpacing) {
-    return {
-      top: 0,
-      right: nonNegativeNumberOrDefault(spacing?.right, defaults.right),
-      bottom: 0,
-      left: nonNegativeNumberOrDefault(spacing?.left, defaults.left),
-    }
-  }
-
-  function normalizeTitleFontFamily(value: unknown, defaultValue: WorkspaceSettings['titleFontFamily']) {
-    return typeof value === 'string' && isBuiltInTitleFontFamily(value) ? value : defaultValue
-  }
-
-  function isBuiltInTitleFontFamily(value: string): value is WorkspaceSettings['titleFontFamily'] {
-    return BUILT_IN_TITLE_FONT_FAMILIES.includes(value as WorkspaceSettings['titleFontFamily'])
-  }
-
-  function normalizeModuleBorderStyle(value: unknown, defaultValue: ModuleBorderStyle) {
-    return typeof value === 'string' && MODULE_BORDER_STYLES.includes(value as ModuleBorderStyle)
-      ? (value as ModuleBorderStyle)
-      : defaultValue
-  }
-
-  function normalizeRowCropRatios(rowCropRatios: LegacyRowCropRatios) {
-    const normalizedRules = new Map<number, number>()
-
-    for (const rule of legacyRowCropRatiosToRules(rowCropRatios)) {
-      if (isValidRowCropRule(rule.row, rule.ratio)) {
-        normalizedRules.set(Math.floor(rule.row), rule.ratio)
-      }
-    }
-
-    return Array.from(normalizedRules, ([row, ratio]) => ({ row, ratio })).sort((first, second) => first.row - second.row)
-  }
-
-  function legacyRowCropRatiosToRules(rowCropRatios: LegacyRowCropRatios): RowCropRatioRule[] {
-    if (!rowCropRatios) {
-      return []
-    }
-
-    if (typeof rowCropRatios === 'string') {
-      return rowCropRatios
-        .split(/[\n,，]+/)
-        .map((token) => token.trim())
-        .filter(Boolean)
-        .map((token) => {
-          const match = token.match(/^(\d+)\s*[:=：]\s*(\d+(?:\.\d+)?)$/)
-          return match ? { row: Number(match[1]), ratio: Number(match[2]) } : null
-        })
-        .filter((rule): rule is RowCropRatioRule => Boolean(rule))
-    }
-
-    if (Array.isArray(rowCropRatios)) {
-      const rules: RowCropRatioRule[] = []
-
-      for (const rule of rowCropRatios as unknown[]) {
-        if (rule && typeof rule === 'object') {
-          const record = rule as Record<string, unknown>
-          rules.push({
-            row: Number(record.row),
-            ratio: Number(record.ratio),
-          })
-        }
-      }
-
-      return rules
-    }
-
-    return Object.entries(rowCropRatios).map(([row, ratio]) => ({
-      row: Number(row),
-      ratio: Number(ratio),
-    }))
-  }
-
-  function isValidRowCropRule(row: number, ratio: number) {
-    return Number.isInteger(row) && row >= 1 && Number.isFinite(ratio) && ratio >= 0.1 && ratio <= 3
-  }
-
-  function stringOrDefault(value: unknown, defaultValue: string) {
-    return typeof value === 'string' && value.trim() ? value : defaultValue
-  }
-
-  function nonNegativeNumberOrDefault(value: unknown, defaultValue: number) {
-    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : defaultValue
+  function bumpRenderRevision() {
+    renderRevision.value += 1
   }
 
   return {
@@ -797,8 +700,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     longImageLayout,
     assetStats,
     errors,
+    psbImport,
     moduleCount,
     imageCount,
+    renderRevision,
     estimatedCanvasWidth,
     estimatedCanvasHeight,
     estimatedLayoutRows,
@@ -810,12 +715,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     importModuleDecorationImage,
     clearModuleDecorationImage,
     importWorkspaceConfig,
+    importPsbFile,
+    parseSelectedPsb,
     exportWorkspaceConfig,
     recordImport,
     updateModuleTitle,
     updateModuleOrder,
     moveModule,
     applySettings,
+    applyPsbTemplateConfigPatch,
     updateRenderProgress,
     completeRender,
     failRender,

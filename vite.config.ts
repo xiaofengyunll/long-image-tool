@@ -6,6 +6,10 @@ export default defineConfig(({ mode }) => {
   const isSingleFileBuild = mode === 'singlefile'
 
   return {
+    server: {
+      port: 1420,
+      strictPort: true,
+    },
     build: {
       outDir: isSingleFileBuild ? 'dist-single' : 'dist',
     },

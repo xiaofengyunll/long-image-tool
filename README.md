@@ -11,6 +11,7 @@
 - **实时预览** — Canvas 渲染预览，支持缩放查看
 - **高清导出** — 导出 PNG/JPG 长图，自动评估导出风险并选择合适的像素比
 - **配置复用** — 支持导出/导入 JSON 配置文件，保存头尾图和所有样式配置
+- **PSB 模板配置生成（桌面端）** — 通过弹窗选择 PSB/PSD，配置关键图层名称，推导长图配置并直接应用；解析失败时展示 fatal error
 
 ## 技术栈
 
@@ -21,9 +22,11 @@
 | 构建工具 | Vite 8 |
 | 状态管理 | Pinia |
 | UI 组件库 | Element Plus |
-| 压缩包解析 | JSZip (ZIP) + libarchive.js (TAR/TGZ，已内联 WASM) |
+| 压缩包解析 | JSZip (ZIP) + libarchive.js（非 ZIP 格式能力已预埋，当前公开入口保持 ZIP-only） |
 | 图片处理 | Canvas API、createImageBitmap |
 | 导出 | canvas.toBlob + 自动像素比计算 |
+| 桌面端 | Tauri 2 |
+| PSB/PSD 解析与图层图片导出 | psb-forge Rust path dependency |
 
 ## 项目结构
 
@@ -35,15 +38,20 @@ src/
 ├── stores/
 │   └── workspace.ts         # Pinia Store：素材导入、配置管理、布局计算触发
 ├── types/
-│   └── workspace.ts         # TypeScript 类型定义
+│   ├── workspace.ts         # 长图工作区类型定义
+│   └── psb.ts               # PSB/PSD 解析结果类型定义
 ├── utils/
 │   ├── fileImport.ts        # 压缩包解析、图片文件解析、尺寸读取
 │   ├── layout.ts            # 长图布局计算（模块/行/图片位置与裁剪）
 │   ├── canvasRenderer.ts    # Canvas 渲染引擎（背景/图片/标题/边框）
 │   ├── canvasExport.ts      # 导出风险评估 + 高清像素比计算 + 文件导出
 │   ├── configFile.ts        # JSON 配置文件读写
+│   ├── psbImport.ts         # Tauri dialog + parse_psb / export_psb_layer_image 调用封装
+│   ├── psbTemplate.ts       # PSB 图层匹配、模板配置推导和图片导出编排
 │   └── naming.ts            # 模块/文件名排序与清理
 └── assets/                  # 静态资源
+src-tauri/                   # Tauri 桌面后端，注册 PSB 解析与图层图片导出 command
+psb-forge/                   # Rust PSB/PSD 元数据解析器与基础图层图片导出器
 ```
 
 ## 核心实现
@@ -75,9 +83,20 @@ src/
 ### 压缩包处理 (`fileImport.ts`)
 
 - ZIP 格式使用 JSZip 解析
-- 其他归档格式通过 libarchive.js（内联 WASM Worker）解析
-- 目前功能上只支持 ZIP 格式导入
+- 其他归档格式通过 libarchive.js（内联 WASM Worker）解析，默认暂不开放入口
+- 当前公开导入格式由 `.env` 中的 `VITE_SUPPORTED_ARCHIVE_FORMATS` 控制，默认只开放 `zip`
+- 后续开放非 ZIP 格式前，需要先完成真实格式夹具、浏览器兼容、单文件构建和包体策略验证，不能仅通过修改环境变量发布
 - 自动推断压缩包根目录层级，过滤 `__MACOSX`、隐藏文件等系统文件
+
+### PSB 模板配置生成 (`psb-forge`)
+
+- 桌面端提供“PSB 模板配置”弹窗，使用 Tauri 原生文件对话框选择 `.psb` / `.psd` 文件路径。
+- Rust 后端通过 `parse_psb` 解析文档元数据和图层树，并通过 `export_psb_layer_image` 导出指定普通图层或可见 group 的 PNG dataUrl。
+- 前端按用户配置的图层名称匹配头图、尾图、内容区/模块容器、模块背景和模块标题饰图，再将可推导字段合并到当前工作区配置。
+- 匹配或推导失败的字段保留当前值；PSB 文件本身解析失败时阻塞生成并展示 fatal error，模板生成流程不展示 parser warning。
+- 头图、尾图、模块标题饰图可从普通 raster 图层或可见 group 基础合成导出并应用，模块标题仍由活动图素材文件夹结构决定。
+- MVP 保真边界：优先支持 8-bit RGB/RGBA 普通像素图层、透明 PNG 和可见 group 的基础 alpha 合成；不承诺完整还原混合模式、蒙版、调整图层、智能对象、文字渲染和复杂图层效果。
+- 当前不会把 PSB 图层直接转换为活动图素材 `ImageItem`，也不支持编辑 PSB 或回写 Photoshop 文档；该能力限定桌面端，Web/单文件构建不包含 PSB 模板生成入口。
 
 ## 启动流程
 
@@ -93,17 +112,36 @@ src/
 npm install
 
 # 启动开发服务器
-npm dev
+npm run dev
+
+# 启动 Tauri 桌面开发模式（PSB 模板配置入口需要桌面模式）
+npm run desktop:dev
 
 # 构建生产版本
-npm build
+npm run build
 
 # 构建单文件版本（内联所有资源，可在浏览器直接打开）
-npm build:single
+npm run build:single
+
+# 运行单元测试
+npm run test
 
 # 预览构建产物
-npm preview
+npm run preview
+
+# 构建 Tauri 桌面安装包
+npm run desktop:build
 ```
+
+### 环境配置
+
+项目通过 `.env` 控制公开支持的素材压缩包格式：
+
+```bash
+VITE_SUPPORTED_ARCHIVE_FORMATS=zip
+```
+
+当前发布配置保持 `zip`。代码中预埋的 `tar`、`tar.gz`、`tgz`、`rar`、`7z` 需要在阶段 4 开放门禁通过后，才允许加入公开支持列表；修改后需要重新启动开发服务器或重新构建。
 
 ### 使用流程
 
@@ -114,3 +152,4 @@ npm preview
 5. **应用配置** — 点击"应用配置"刷新 Canvas 预览
 6. **导出长图** — 点击"导出 PNG/JPG"下载最终长图
 7. **（可选）导出配置文件** — 保存头尾图和样式配置为 JSON，下次可直接导入复用
+8. **（桌面端可选）生成 PSB 模板配置** — 在“PSB 模板配置”弹窗选择 Photoshop 文档，调整关键图层名称，生成并直接应用可推导的长图配置；未命中或无法可靠推导的字段保留当前值

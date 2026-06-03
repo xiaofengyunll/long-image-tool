@@ -1,0 +1,21 @@
+[package]
+name = "long-image-tool"
+version = "0.0.0"
+description = "Long Image Tool desktop shell"
+authors = ["Long Image Tool Contributors"]
+edition = "2021"
+
+[lib]
+name = "long_image_tool_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.22"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+psb-forge = { path = "../psb-forge" }

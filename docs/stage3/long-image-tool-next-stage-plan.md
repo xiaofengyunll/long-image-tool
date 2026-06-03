@@ -4,10 +4,10 @@
 
 关联文档：
 
-- `docs/long-image-tool-plan.md`
-- `docs/long-image-tool-progress.md`
-- `docs/long-image-tool-test-issues.md`
-- `docs/long-image-tool-repair-tasks.md`
+- `docs/stage1/long-image-tool-plan.md`
+- `docs/stage1/long-image-tool-progress.md`
+- `docs/stage2/long-image-tool-test-issues.md`
+- `docs/stage2/long-image-tool-repair-tasks.md`
 
 ## 1. 阶段目标
 
@@ -28,8 +28,8 @@
 | NEXT-001 | 点击模块头部装饰图后进行导出，配置侧边栏仍存在高度挤压问题 | 交互 / 布局稳定性 | 高 | 代码修复完成，待人工组合验证 |
 | NEXT-002 | 缺少模块边框配置，包括边框颜色、宽度、样式等 | 配置 / 渲染 | 高 | 实现完成，待边界与导出一致性验证 |
 | NEXT-003 | 行级裁剪比例需要使用明确的“展开 / 收起”按钮控制 | 交互 / 配置 | 中 | 实现完成，待侧边栏高度回归验证 |
-| NEXT-004 | 新增 tar、rar、7z 压缩格式支持 | 文件导入 / 解析能力 | 高 | 待处理 |
-| NEXT-005 | Element Plus 全局语言设置为中文 | 国际化 / 基础体验 | 中 | 待处理 |
+| NEXT-004 | 新增 tar、rar、7z 压缩格式支持 | 文件导入 / 解析能力 | 高 | 后续开放前验证，当前公开入口 ZIP-only |
+| NEXT-005 | Element Plus 全局语言设置为中文 | 国际化 / 基础体验 | 中 | 实现完成，待中文文案人工验证 |
 | NEXT-006 | 顶部标线未对齐，logo 区和图片区域顶部高度不一致 | UI / 视觉一致性 | 中 | 代码修复完成，待桌面与窄屏视觉验证 |
 
 ### 2.1 状态同步记录
@@ -41,6 +41,7 @@
 - 阶段 1：侧边栏高度稳定性和顶部对齐已有 CSS 层面的修复，包括固定应用高度、侧边栏滚动容器高度、装饰图上传区域高度以及左右顶部栏高度变量。但仍缺少点击装饰图、上传 / 替换 / 清除、导出、行级裁剪展开等组合链路的人工验证记录。
 - 阶段 2：模块边框配置主链路已完成，包括配置类型、默认值、配置面板、布局计算、Canvas 渲染和配置导入导出兼容。剩余问题是导入配置时边框颜色和宽度缺少更严格边界校验，且尚未记录预览与导出一致性的人工验证。
 - 阶段 3：行级裁剪比例已改为明确“展开 / 收起”按钮控制，保留规则数量展示，并支持新增、编辑、删除规则。剩余问题是尚未记录展开 / 收起状态下侧边栏高度稳定性的回归验证。
+- NEXT-005：`src/main.ts` 已接入 Element Plus 中文 locale，代码实现完成；仍需通过页面人工检查确认上传、空状态、弹窗等内置文案均为中文。
 - `npm run build` 已执行并通过；构建输出存在 Rolldown pure annotation 警告和 chunk 体积提示，不阻塞阶段 1-3 状态同步。
 
 ## 3. 需求范围
@@ -170,11 +171,12 @@
 现状：
 
 - 当前项目依赖 `JSZip`，已支持 ZIP。
-- tar、rar、7z 当前仍提示用户先解压或转换为 ZIP。
+- 代码中已预埋 libarchive.js 多格式解析能力，但当前公开入口仍保持 ZIP-only。
+- tar、rar、7z 等格式在真实格式夹具、浏览器兼容、单文件构建和包体策略验证完成前，不作为已公开支持能力。
 
 期望：
 
-- 用户可以直接导入以下格式的素材压缩包：
+- 后续开放后，用户可以直接导入以下格式的素材压缩包：
   - `.tar`
   - `.tar.gz`
   - `.tgz`
@@ -204,10 +206,8 @@ interface ParsedArchiveEntry {
 
 验收标准：
 
-- `.tar` 素材包可以导入并识别模块。
-- `.tar.gz` 和 `.tgz` 素材包可以导入并识别模块。
-- `.rar` 素材包可以导入并识别模块。
-- `.7z` 素材包可以导入并识别模块。
+- 当前 ZIP-only 发布配置不宣称 `.tar`、`.tar.gz`、`.tgz`、`.rar`、`.7z` 已公开可导入。
+- 开放前必须使用真实 `.tar`、`.tar.gz`、`.tgz`、`.rar`、`.7z` 夹具验证模块识别。
 - 非图片文件仍会被忽略。
 - 空模块处理规则与 ZIP 一致。
 - 加密、损坏、不支持的压缩包有明确错误提示。
@@ -346,15 +346,17 @@ flowchart TD
 
 ### 阶段 5：Element Plus 中文化
 
+当前状态：代码实现完成，待中文文案人工验证。
+
 任务：
 
-- TASK-N021：在入口文件设置 Element Plus 全局中文 locale。
-- TASK-N022：检查上传、空状态、弹窗等组件文案。
-- TASK-N023：构建验证。
+- TASK-N021：在入口文件设置 Element Plus 全局中文 locale。状态：已完成。
+- TASK-N022：检查上传、空状态、弹窗等组件文案。状态：待人工验证。
+- TASK-N023：构建验证。状态：已完成。
 
 验收：
 
-- NEXT-005 验收标准全部通过。
+- NEXT-005 代码实现已完成；完整关闭仍依赖中文文案人工验证记录。
 
 ### 阶段 6：回归验证与文档更新
 
@@ -364,10 +366,10 @@ flowchart TD
 - TASK-N025：人工验证模块装饰图、导出、侧边栏滚动组合流程。
 - TASK-N026：人工验证模块边框预览与导出一致性。
 - TASK-N027：人工验证行级裁剪比例展开 / 收起按钮。
-- TASK-N028：人工验证 tar、rar、7z 导入。
+- TASK-N028：开放非 ZIP 前，人工验证 tar、rar、7z 导入。
 - TASK-N029：人工验证 Element Plus 中文文案。
 - TASK-N030：人工验证顶部标线对齐。
-- TASK-N031：更新 `docs/long-image-tool-progress.md` 中的新阶段进度。
+- TASK-N031：更新 `docs/stage1/long-image-tool-progress.md` 中的新阶段进度。
 
 验收：
 
@@ -436,8 +438,8 @@ flowchart TD
 - 点击模块头部装饰图和导出流程不再造成侧边栏高度挤压。
 - 模块边框颜色、宽度、样式配置完整可用。
 - 行级裁剪比例由明确“展开 / 收起”按钮控制。
-- tar、tar.gz、tgz、rar、7z 压缩包可以直接导入。
+- tar、tar.gz、tgz、rar、7z 压缩包通过开放门禁后才可以直接导入；当前公开入口 ZIP-only。
 - Element Plus 全局语言为中文。
 - 顶部标线和 logo / 图片区域顶部高度对齐。
 - `npm run build` 通过。
-- `docs/long-image-tool-progress.md` 已更新新阶段完成状态。
+- `docs/stage1/long-image-tool-progress.md` 已更新新阶段完成状态。

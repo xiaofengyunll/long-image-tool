@@ -166,9 +166,25 @@ function drawTitle(context: CanvasRenderingContext2D, title: string, rect: Layou
   context.fillStyle = settings.titleColor
   context.font = `700 ${fontSize}px ${settings.titleFontFamily}`
   context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.fillText(trimTextToWidth(context, title, maxWidth), rect.x + rect.width / 2, rect.y + rect.height / 2, maxWidth)
+  const displayTitle = trimTextToWidth(context, title, maxWidth)
+  const centerX = rect.x + rect.width / 2
+  const centerY = rect.y + rect.height / 2
+  const baselineY = getVisualCenteredTextBaselineY(context, displayTitle, centerY)
+  context.textBaseline = baselineY === null ? 'middle' : 'alphabetic'
+  context.fillText(displayTitle, centerX, baselineY ?? centerY, maxWidth)
   context.restore()
+}
+
+function getVisualCenteredTextBaselineY(context: CanvasRenderingContext2D, text: string, centerY: number) {
+  const metrics = context.measureText(text)
+  const ascent = metrics.actualBoundingBoxAscent
+  const descent = metrics.actualBoundingBoxDescent
+
+  if (!Number.isFinite(ascent) || !Number.isFinite(descent) || ascent + descent <= 0) {
+    return null
+  }
+
+  return centerY + (ascent - descent) / 2
 }
 
 function trimTextToWidth(context: CanvasRenderingContext2D, text: string, maxWidth: number) {

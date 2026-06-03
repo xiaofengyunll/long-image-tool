@@ -4,8 +4,8 @@
 
 关联文档：
 
-- `docs/long-image-tool-test-issues.md`
-- `docs/long-image-tool-progress.md`
+- `docs/stage2/long-image-tool-test-issues.md`
+- `docs/stage1/long-image-tool-progress.md`
 
 ## 1. 需求概述
 
@@ -532,8 +532,8 @@ flowchart TD
 
 任务内容：
 
-- 修复完成后更新 `docs/long-image-tool-test-issues.md` 中对应状态。
-- 更新 `docs/long-image-tool-progress.md` 的阶段九测试与优化进度。
+- 修复完成后更新 `docs/stage2/long-image-tool-test-issues.md` 中对应状态。
+- 更新 `docs/stage1/long-image-tool-progress.md` 的阶段九测试与优化进度。
 - 记录已执行验证命令和结果。
 
 验收：
