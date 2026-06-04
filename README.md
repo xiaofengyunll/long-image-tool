@@ -131,7 +131,25 @@ npm run preview
 
 # 构建 Tauri 桌面安装包
 npm run desktop:build
+
+# 按当前系统构建指定桌面安装包
+npm run desktop:build:windows  # Windows: MSI + NSIS
+npm run desktop:build:macos    # macOS: .app + .dmg
+npm run desktop:build:linux    # Linux: AppImage + DEB + RPM
 ```
+
+桌面端安装包需要在对应目标系统上构建：Windows 构建 Windows 安装包，macOS 构建 `.app` / `.dmg`，Linux 构建 `AppImage` / `deb` / `rpm`。Tauri 会自动合并 `src-tauri/tauri.macos.conf.json` 或 `src-tauri/tauri.linux.conf.json` 中的平台打包配置；构建产物位于 `src-tauri/target/release/bundle/` 下。
+
+### GitHub Actions 多平台打包
+
+项目内置 `.github/workflows/desktop-build.yml`，可在 GitHub 仓库的 `Actions` 页面手动运行 `Desktop Build`，也可以推送 `v*` 标签自动打包并挂载到 GitHub Release：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Actions 会分别使用 `windows-latest`、`macos-latest`、`ubuntu-latest` 构建对应平台安装包，并上传为 workflow artifacts。
 
 ### 环境配置
 

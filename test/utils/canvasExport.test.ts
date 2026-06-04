@@ -1,9 +1,28 @@
-import { describe, expect, it } from 'vitest'
-import { assessCanvasExportRisk, resolveHighQualityExportPixelRatio } from '../../src/utils/canvasExport'
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { assessCanvasExportRisk, exportCanvasToFile, resolveHighQualityExportPixelRatio } from '../../src/utils/canvasExport'
 import type { LongImageLayout } from '../../src/types/workspace'
+
+const saveMock = vi.hoisted(() => vi.fn())
+const invokeMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  save: saveMock,
+}))
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: invokeMock,
+}))
 
 function canvas(width: number, height: number) {
   return { width, height } as HTMLCanvasElement
+}
+
+function exportCanvas(blob: Blob) {
+  return {
+    toBlob: vi.fn((callback: BlobCallback) => callback(blob)),
+  } as unknown as HTMLCanvasElement
 }
 
 function layout(width: number, height: number, sourceWidth = width, sourceHeight = height): LongImageLayout {
@@ -31,6 +50,17 @@ function layout(width: number, height: number, sourceWidth = width, sourceHeight
   }
 }
 
+beforeEach(() => {
+  saveMock.mockReset()
+  invokeMock.mockReset()
+  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  delete (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 describe('canvas export safeguards', () => {
   it('blocks empty and browser-limit-sized canvases', () => {
     expect(assessCanvasExportRisk(canvas(0, 100))).toMatchObject({
@@ -53,5 +83,92 @@ describe('canvas export safeguards', () => {
     expect(resolveHighQualityExportPixelRatio(layout(100, 100, 400, 400))).toBe(4)
     expect(resolveHighQualityExportPixelRatio(layout(20_000, 20_000, 80_000, 80_000))).toBe(1)
     expect(resolveHighQualityExportPixelRatio(layout(0, 100))).toBe(1)
+  })
+
+  it('uses the Tauri save dialog and write command in desktop runtime', async () => {
+    const blob = new Blob(['image'], { type: 'image/png' })
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+    })
+    saveMock.mockResolvedValue('G:\\exports\\activity')
+    invokeMock.mockResolvedValue({
+      path: 'G:\\exports\\activity.png',
+      byteLength: blob.size,
+    })
+
+    const result = await exportCanvasToFile(exportCanvas(blob), {
+      format: 'png',
+      fileName: 'activity',
+    })
+
+    expect(saveMock).toHaveBeenCalledWith({
+      defaultPath: 'activity.png',
+      filters: [{ name: 'PNG Image', extensions: ['png'] }],
+    })
+    expect(invokeMock).toHaveBeenCalledWith('save_export_file', {
+      input: {
+        path: 'G:\\exports\\activity.png',
+        base64: 'aW1hZ2U=',
+      },
+    })
+    expect(result).toEqual({
+      fileName: 'activity.png',
+      size: blob.size,
+      cancelled: false,
+      path: 'G:\\exports\\activity.png',
+    })
+  })
+
+  it('returns a cancelled result when the Tauri save dialog is cancelled', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+    })
+    saveMock.mockResolvedValue(null)
+
+    const result = await exportCanvasToFile(exportCanvas(new Blob(['image'], { type: 'image/png' })), {
+      format: 'png',
+      fileName: 'activity',
+    })
+
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(result).toMatchObject({
+      fileName: 'activity.png',
+      cancelled: true,
+    })
+  })
+
+  it('uses the browser save picker when it is available outside Tauri', async () => {
+    const writeMock = vi.fn().mockResolvedValue(undefined)
+    const closeMock = vi.fn().mockResolvedValue(undefined)
+    const blob = new Blob(['image'], { type: 'image/jpeg' })
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      value: vi.fn().mockResolvedValue({
+        name: 'picked.jpg',
+        createWritable: vi.fn().mockResolvedValue({
+          write: writeMock,
+          close: closeMock,
+        }),
+      }),
+      configurable: true,
+    })
+
+    const result = await exportCanvasToFile(exportCanvas(blob), {
+      format: 'jpg',
+      fileName: 'picked',
+    })
+
+    expect((window as unknown as { showSaveFilePicker: ReturnType<typeof vi.fn> }).showSaveFilePicker).toHaveBeenCalledWith({
+      suggestedName: 'picked.jpg',
+      types: [{ description: 'JPEG Image', accept: { 'image/jpeg': ['.jpg'] } }],
+    })
+    expect(writeMock).toHaveBeenCalledWith(blob)
+    expect(closeMock).toHaveBeenCalled()
+    expect(result).toEqual({
+      fileName: 'picked.jpg',
+      size: blob.size,
+      cancelled: false,
+    })
   })
 })

@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
 import type { ConfigImagePayload, TemplateImage, WorkspaceConfigFile } from '../types/workspace'
 import { normalizeImportedSettings } from './settings'
 
@@ -7,6 +9,13 @@ const MAX_CONFIG_IMAGE_PAYLOAD_BYTES = 10 * BYTES_PER_MIB
 const MAX_CONFIG_IMAGE_SIDE = 32_767
 const MAX_CONFIG_IMAGE_PIXELS = 160_000_000
 const ALLOWED_CONFIG_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+export interface WorkspaceConfigExportResult {
+  fileName: string
+  size: number
+  cancelled: boolean
+  path?: string
+}
 
 export async function templateImageToConfigPayload(image: TemplateImage): Promise<ConfigImagePayload> {
   const response = await fetch(image.objectUrl)
@@ -88,19 +97,112 @@ async function validateWorkspaceConfigFile(value: unknown): Promise<WorkspaceCon
   }
 }
 
-export function downloadWorkspaceConfigFile(config: WorkspaceConfigFile, fileName: string) {
+export async function downloadWorkspaceConfigFile(
+  config: WorkspaceConfigFile,
+  fileName: string,
+): Promise<WorkspaceConfigExportResult> {
+  const finalFileName = ensureFileExtension(fileName, 'json', 'long-image-config')
   const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' })
+
+  if (isTauriDesktopRuntime()) {
+    return saveConfigBlobWithTauriDialog(blob, finalFileName)
+  }
+
+  if (canUseBrowserSavePicker()) {
+    return saveConfigBlobWithBrowserPicker(blob, finalFileName)
+  }
+
+  return saveConfigBlobWithDownloadLink(blob, finalFileName)
+}
+
+async function saveConfigBlobWithTauriDialog(blob: Blob, fileName: string): Promise<WorkspaceConfigExportResult> {
+  const selectedPath = await save({
+    defaultPath: fileName,
+    filters: [
+      {
+        name: 'JSON Config',
+        extensions: ['json'],
+      },
+    ],
+  })
+
+  if (!selectedPath) {
+    return {
+      fileName,
+      size: blob.size,
+      cancelled: true,
+    }
+  }
+
+  const finalPath = ensurePathExtension(selectedPath, 'json')
+  const result = await invoke<{ path: string; byteLength: number }>('save_export_file', {
+    input: {
+      path: finalPath,
+      base64: await blobToBase64(blob),
+    },
+  })
+
+  return {
+    fileName: getPathFileName(result.path) || fileName,
+    size: result.byteLength || blob.size,
+    cancelled: false,
+    path: result.path,
+  }
+}
+
+async function saveConfigBlobWithBrowserPicker(blob: Blob, fileName: string): Promise<WorkspaceConfigExportResult> {
+  try {
+    const handle = await (window as unknown as Window & BrowserSavePickerWindow).showSaveFilePicker({
+      suggestedName: fileName,
+      types: [
+        {
+          description: 'JSON Config',
+          accept: {
+            'application/json': ['.json'],
+          },
+        },
+      ],
+    })
+    const writable = await handle.createWritable()
+    await writable.write(blob)
+    await writable.close()
+
+    return {
+      fileName: handle.name || fileName,
+      size: blob.size,
+      cancelled: false,
+    }
+  } catch (error) {
+    if (isAbortError(error)) {
+      return {
+        fileName,
+        size: blob.size,
+        cancelled: true,
+      }
+    }
+
+    throw error
+  }
+}
+
+function saveConfigBlobWithDownloadLink(blob: Blob, fileName: string): WorkspaceConfigExportResult {
   const objectUrl = URL.createObjectURL(blob)
   const link = document.createElement('a')
 
   try {
     link.href = objectUrl
-    link.download = ensureFileExtension(fileName, 'json', 'long-image-config')
+    link.download = fileName
     document.body.appendChild(link)
     link.click()
   } finally {
     link.remove()
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+  }
+
+  return {
+    fileName,
+    size: blob.size,
+    cancelled: false,
   }
 }
 
@@ -278,4 +380,62 @@ function normalizeNonNegativeNumber(value: unknown) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isTauriDesktopRuntime() {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+function canUseBrowserSavePicker() {
+  if (typeof window === 'undefined') {
+    return false
+  }
+  const candidate = window as Window & Partial<BrowserSavePickerWindow>
+  return typeof candidate.showSaveFilePicker === 'function'
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
+function ensurePathExtension(path: string, extension: string) {
+  const normalizedExtension = extension.toLowerCase()
+  return path.toLowerCase().endsWith(`.${normalizedExtension}`) ? path : `${path}.${normalizedExtension}`
+}
+
+function getPathFileName(path: string) {
+  const segments = path.split(/[\\/]/).filter(Boolean)
+  return segments.at(-1) ?? ''
+}
+
+async function blobToBase64(blob: Blob) {
+  const dataUrl = await blobToDataUrl(blob)
+  const base64 = dataUrl.split(',')[1]
+  if (!base64) {
+    throw new Error('配置文件数据编码失败')
+  }
+
+  return base64
+}
+
+interface BrowserSaveFilePickerOptions {
+  suggestedName?: string
+  types?: Array<{
+    description?: string
+    accept: Record<string, string[]>
+  }>
+}
+
+interface BrowserSavePickerWindow {
+  showSaveFilePicker: (options: BrowserSaveFilePickerOptions) => Promise<BrowserFileSystemFileHandle>
+}
+
+interface BrowserFileSystemFileHandle {
+  name: string
+  createWritable: () => Promise<BrowserFileSystemWritableFileStream>
+}
+
+interface BrowserFileSystemWritableFileStream {
+  write: (data: Blob) => Promise<void>
+  close: () => Promise<void>
 }

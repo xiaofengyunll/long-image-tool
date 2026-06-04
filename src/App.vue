@@ -560,6 +560,11 @@ async function exportLongImage() {
       format: appliedSettings.value.exportFormat,
       fileName: appliedSettings.value.exportFileName,
     })
+    if (result.cancelled) {
+      store.completeRender('已取消导出')
+      return
+    }
+
     const fileSize = (result.size / 1024 / 1024).toFixed(2)
     store.completeRender(`导出完成：${result.fileName}（${fileSize} MB）`)
     ElMessage.success(`已导出 ${result.fileName}`)
@@ -581,7 +586,11 @@ async function exportConfigFile() {
 
   try {
     isConfigExporting.value = true
-    await store.exportWorkspaceConfig()
+    const result = await store.exportWorkspaceConfig()
+    if (result?.cancelled) {
+      return
+    }
+
     ElMessage.success('配置文件已导出')
   } catch (error) {
     const message = error instanceof Error ? error.message : '配置文件导出失败'

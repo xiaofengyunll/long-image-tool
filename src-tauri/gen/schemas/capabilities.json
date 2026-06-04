@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Allow the main window to use core commands and open PSB/PSD files through the native dialog.","local":true,"windows":["main"],"permissions":["core:default","dialog:allow-open"]}}
+{"default":{"identifier":"default","description":"Allow the main window to use core commands and select files or export paths through the native dialog.","local":true,"windows":["main"],"permissions":["core:default","dialog:allow-open","dialog:allow-save"]}}

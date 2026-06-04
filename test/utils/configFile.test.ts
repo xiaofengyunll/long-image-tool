@@ -1,6 +1,9 @@
+// @vitest-environment happy-dom
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   configPayloadToTemplateImage,
+  downloadWorkspaceConfigFile,
   ensureFileExtension,
   readWorkspaceConfigFile,
   sanitizeFileName,
@@ -10,6 +13,17 @@ import type { ConfigImagePayload, WorkspaceConfigFile } from '../../src/types/wo
 
 const validPngDataUrl =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lX8B6wAAAABJRU5ErkJggg=='
+
+const saveMock = vi.hoisted(() => vi.fn())
+const invokeMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  save: saveMock,
+}))
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: invokeMock,
+}))
 
 const payload: ConfigImagePayload = {
   name: 'template.png',
@@ -43,6 +57,10 @@ function validConfig(): WorkspaceConfigFile {
 
 describe('configFile utilities', () => {
   beforeEach(() => {
+    saveMock.mockReset()
+    invokeMock.mockReset()
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    delete (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker
     vi.stubGlobal(
       'createImageBitmap',
       vi.fn(async (source: Blob) => {
@@ -68,6 +86,7 @@ describe('configFile utilities', () => {
         }
       }),
     )
+    vi.stubGlobal('Image', undefined)
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:template.png')
   })
 
@@ -210,5 +229,77 @@ describe('configFile utilities', () => {
     expect(ensureFileExtension('activity.JSON', 'json', 'fallback')).toBe('activity.JSON')
     expect(ensureFileExtension(' activity config ', 'json', 'fallback')).toBe('activity-config.json')
     expect(ensureFileExtension('   ', 'json', 'fallback')).toBe('fallback.json')
+  })
+
+  it('uses the Tauri save dialog and write command when exporting config in desktop runtime', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+    })
+    saveMock.mockResolvedValue('G:\\exports\\long-image-config')
+    invokeMock.mockResolvedValue({
+      path: 'G:\\exports\\long-image-config.json',
+      byteLength: 128,
+    })
+
+    const result = await downloadWorkspaceConfigFile(validConfig(), 'long-image-config')
+    const invokePayload = invokeMock.mock.calls[0][1].input
+
+    expect(saveMock).toHaveBeenCalledWith({
+      defaultPath: 'long-image-config.json',
+      filters: [{ name: 'JSON Config', extensions: ['json'] }],
+    })
+    expect(invokePayload.path).toBe('G:\\exports\\long-image-config.json')
+    expect(atob(invokePayload.base64)).toContain('"version": 1')
+    expect(result).toEqual({
+      fileName: 'long-image-config.json',
+      size: 128,
+      cancelled: false,
+      path: 'G:\\exports\\long-image-config.json',
+    })
+  })
+
+  it('returns a cancelled result when config save dialog is cancelled', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+    })
+    saveMock.mockResolvedValue(null)
+
+    const result = await downloadWorkspaceConfigFile(validConfig(), 'long-image-config')
+
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(result).toMatchObject({
+      fileName: 'long-image-config.json',
+      cancelled: true,
+    })
+  })
+
+  it('uses browser save picker for config export when available outside Tauri', async () => {
+    const writeMock = vi.fn().mockResolvedValue(undefined)
+    const closeMock = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      value: vi.fn().mockResolvedValue({
+        name: 'picked-config.json',
+        createWritable: vi.fn().mockResolvedValue({
+          write: writeMock,
+          close: closeMock,
+        }),
+      }),
+      configurable: true,
+    })
+
+    const result = await downloadWorkspaceConfigFile(validConfig(), 'picked-config')
+
+    expect((window as unknown as { showSaveFilePicker: ReturnType<typeof vi.fn> }).showSaveFilePicker).toHaveBeenCalledWith({
+      suggestedName: 'picked-config.json',
+      types: [{ description: 'JSON Config', accept: { 'application/json': ['.json'] } }],
+    })
+    expect(writeMock.mock.calls[0][0]).toBeInstanceOf(Blob)
+    expect(closeMock).toHaveBeenCalled()
+    expect(result).toMatchObject({
+      fileName: 'picked-config.json',
+      cancelled: false,
+    })
   })
 })

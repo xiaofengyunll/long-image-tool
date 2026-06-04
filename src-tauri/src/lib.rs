@@ -1,6 +1,7 @@
 use base64::Engine;
 use psb_forge::parser::{ParseErrorDto, ParseResult};
 use serde::{Deserialize, Serialize};
+use std::fs;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +20,20 @@ struct ExportPsbLayerImageResult {
     height: u32,
     byte_length: usize,
     data_url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveExportFileInput {
+    path: String,
+    base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct SaveExportFileResult {
+    path: String,
+    byte_length: usize,
 }
 
 async fn parse_psb_impl(input: String) -> Result<ParseResult, ParseErrorDto> {
@@ -93,11 +108,45 @@ async fn export_psb_layer_image(
     export_psb_layer_image_impl(input).await
 }
 
+async fn save_export_file_impl(
+    input: SaveExportFileInput,
+) -> Result<SaveExportFileResult, String> {
+    tauri::async_runtime::spawn_blocking(move || save_export_file_blocking(input))
+        .await
+        .map_err(|error| format!("导出文件写入任务失败：{error}"))?
+}
+
+fn save_export_file_blocking(input: SaveExportFileInput) -> Result<SaveExportFileResult, String> {
+    let path = input.path.trim();
+    if path.is_empty() {
+        return Err("请选择导出保存位置".to_string());
+    }
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(input.base64.trim())
+        .map_err(|error| format!("导出文件数据解码失败：{error}"))?;
+    fs::write(path, &bytes).map_err(|error| format!("导出文件写入失败：{error}"))?;
+
+    Ok(SaveExportFileResult {
+        path: path.to_string(),
+        byte_length: bytes.len(),
+    })
+}
+
+#[tauri::command]
+async fn save_export_file(input: SaveExportFileInput) -> Result<SaveExportFileResult, String> {
+    save_export_file_impl(input).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![parse_psb, export_psb_layer_image])
+        .invoke_handler(tauri::generate_handler![
+            parse_psb,
+            export_psb_layer_image,
+            save_export_file
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -106,7 +155,6 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::env;
-    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -224,6 +272,31 @@ mod tests {
         assert_eq!("LayerAndMaskInfo", error.section);
         assert!(error.message.contains("Layer not found: 99"));
         serde_json::to_string(&error).expect("DTO should serialize for Tauri IPC");
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn save_export_file_impl_writes_base64_bytes_to_selected_path() {
+        let path = env::temp_dir().join(format!(
+            "long-image-tool-export-command-fixture-{}-{}.png",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos()
+        ));
+
+        let result =
+            tauri::async_runtime::block_on(save_export_file_impl(SaveExportFileInput {
+                path: path.to_string_lossy().into_owned(),
+                base64: "aW1hZ2U=".to_string(),
+            }))
+            .expect("export bytes should be written");
+
+        assert_eq!(path.to_string_lossy(), result.path);
+        assert_eq!(5, result.byte_length);
+        assert_eq!(b"image", fs::read(&path).expect("export file should exist").as_slice());
 
         let _ = fs::remove_file(path);
     }

@@ -345,10 +345,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       settings: exportedSettings,
     }
 
-    downloadWorkspaceConfigFile(config, settings.configExportFileName)
+    const result = await downloadWorkspaceConfigFile(config, settings.configExportFileName)
+    if (result.cancelled) {
+      progress.stage = 'ready'
+      progress.percent = 100
+      progress.message = '已取消配置文件导出'
+      return result
+    }
+
     progress.stage = 'done'
     progress.percent = 100
-    progress.message = `配置文件已导出：${settings.configExportFileName || 'long-image-config'}.json`
+    progress.message = `配置文件已导出：${result.fileName}`
+    return result
   }
 
   function applySettings() {

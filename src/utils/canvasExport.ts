@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
 import type { LayoutRect, LongImageLayout, WorkspaceSettings } from '../types/workspace'
 import { ensureFileExtension } from './configFile'
 
@@ -9,6 +11,13 @@ export interface CanvasExportRisk {
 export interface CanvasExportOptions {
   format: WorkspaceSettings['exportFormat']
   fileName: string
+}
+
+export interface CanvasExportResult {
+  fileName: string
+  size: number
+  cancelled: boolean
+  path?: string
 }
 
 const MAX_CANVAS_SIDE = 32_767
@@ -66,6 +75,97 @@ export async function exportCanvasToFile(canvas: HTMLCanvasElement, options: Can
   const blob = await canvasToBlob(canvas, mimeType, quality)
   const extension = options.format === 'jpg' ? 'jpg' : 'png'
   const fileName = ensureFileExtension(options.fileName, extension, 'activity-long-image')
+
+  if (isTauriDesktopRuntime()) {
+    return exportBlobWithTauriSaveDialog(blob, fileName, options.format)
+  }
+
+  if (canUseBrowserSavePicker()) {
+    return exportBlobWithBrowserSavePicker(blob, fileName, options.format)
+  }
+
+  return exportBlobWithDownloadLink(blob, fileName)
+}
+
+async function exportBlobWithTauriSaveDialog(
+  blob: Blob,
+  fileName: string,
+  format: WorkspaceSettings['exportFormat'],
+): Promise<CanvasExportResult> {
+  const selectedPath = await save({
+    defaultPath: fileName,
+    filters: [
+      {
+        name: format === 'jpg' ? 'JPEG Image' : 'PNG Image',
+        extensions: [format === 'jpg' ? 'jpg' : 'png'],
+      },
+    ],
+  })
+
+  if (!selectedPath) {
+    return {
+      fileName,
+      size: blob.size,
+      cancelled: true,
+    }
+  }
+
+  const finalPath = ensurePathExtension(selectedPath, format === 'jpg' ? 'jpg' : 'png')
+  const result = await invoke<{ path: string; byteLength: number }>('save_export_file', {
+    input: {
+      path: finalPath,
+      base64: await blobToBase64(blob),
+    },
+  })
+
+  return {
+    fileName: getPathFileName(result.path) || fileName,
+    size: result.byteLength || blob.size,
+    cancelled: false,
+    path: result.path,
+  }
+}
+
+async function exportBlobWithBrowserSavePicker(
+  blob: Blob,
+  fileName: string,
+  format: WorkspaceSettings['exportFormat'],
+): Promise<CanvasExportResult> {
+  try {
+    const handle = await (window as unknown as Window & BrowserSavePickerWindow).showSaveFilePicker({
+      suggestedName: fileName,
+      types: [
+        {
+          description: format === 'jpg' ? 'JPEG Image' : 'PNG Image',
+          accept: {
+            [format === 'jpg' ? 'image/jpeg' : 'image/png']: [format === 'jpg' ? '.jpg' : '.png'],
+          },
+        },
+      ],
+    })
+    const writable = await handle.createWritable()
+    await writable.write(blob)
+    await writable.close()
+
+    return {
+      fileName: handle.name || fileName,
+      size: blob.size,
+      cancelled: false,
+    }
+  } catch (error) {
+    if (isAbortError(error)) {
+      return {
+        fileName,
+        size: blob.size,
+        cancelled: true,
+      }
+    }
+
+    throw error
+  }
+}
+
+function exportBlobWithDownloadLink(blob: Blob, fileName: string): CanvasExportResult {
   const objectUrl = URL.createObjectURL(blob)
   const link = document.createElement('a')
 
@@ -82,6 +182,7 @@ export async function exportCanvasToFile(canvas: HTMLCanvasElement, options: Can
   return {
     fileName,
     size: blob.size,
+    cancelled: false,
   }
 }
 
@@ -143,4 +244,68 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: num
       quality,
     )
   })
+}
+
+function isTauriDesktopRuntime() {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+function canUseBrowserSavePicker() {
+  if (typeof window === 'undefined') {
+    return false
+  }
+  const candidate = window as Window & Partial<BrowserSavePickerWindow>
+  return typeof candidate.showSaveFilePicker === 'function'
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
+function ensurePathExtension(path: string, extension: string) {
+  const normalizedExtension = extension.toLowerCase()
+  return path.toLowerCase().endsWith(`.${normalizedExtension}`) ? path : `${path}.${normalizedExtension}`
+}
+
+function getPathFileName(path: string) {
+  const segments = path.split(/[\\/]/).filter(Boolean)
+  return segments.at(-1) ?? ''
+}
+
+async function blobToBase64(blob: Blob) {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('导出文件数据读取失败'))
+    reader.readAsDataURL(blob)
+  })
+
+  const base64 = dataUrl.split(',')[1]
+  if (!base64) {
+    throw new Error('导出文件数据编码失败')
+  }
+
+  return base64
+}
+
+interface BrowserSaveFilePickerOptions {
+  suggestedName?: string
+  types?: Array<{
+    description?: string
+    accept: Record<string, string[]>
+  }>
+}
+
+interface BrowserSavePickerWindow {
+  showSaveFilePicker: (options: BrowserSaveFilePickerOptions) => Promise<BrowserFileSystemFileHandle>
+}
+
+interface BrowserFileSystemFileHandle {
+  name: string
+  createWritable: () => Promise<BrowserFileSystemWritableFileStream>
+}
+
+interface BrowserFileSystemWritableFileStream {
+  write: (data: Blob) => Promise<void>
+  close: () => Promise<void>
 }
