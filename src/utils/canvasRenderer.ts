@@ -899,15 +899,15 @@ function drawTextBox(context: CanvasRenderingContext2D, textBox: TextBox) {
  * Draws a 2px dashed blue border around the text box rect and
  * 4 small square handle indicators at each corner.
  * @param context - Canvas 2D rendering context
- * @param textBox - The text box to draw the selection overlay for
+ * @param textBox - The text box to draw the selection overlay for (needs x, y, width, height)
  */
 export function drawTextBoxSelectionOverlay(
   context: CanvasRenderingContext2D,
-  textBox: { id: string; x: number; y: number; width: number; height: number }
+  textBox: { x: number; y: number; width: number; height: number }
 ): void {
   const { x, y, width, height } = textBox
   const handleSize = 6
-  const handleOffset = handleSize / 2
+  const halfHandle = handleSize / 2
   const borderColor = '#409EFF'
   const borderWidth = 2
 
@@ -919,12 +919,12 @@ export function drawTextBoxSelectionOverlay(
   context.setLineDash([6, 3])
   context.strokeRect(x, y, width, height)
 
-  // Draw 4 corner handles
+  // Draw 4 corner handles (centered on each corner)
   context.fillStyle = borderColor
-  context.fillRect(x - handleOffset, y - handleOffset, handleSize, handleSize)
-  context.fillRect(x + width - handleOffset, y - handleOffset, handleSize, handleSize)
-  context.fillRect(x - handleOffset, y + height - handleOffset, handleSize, handleSize)
-  context.fillRect(x + width - handleOffset, y + height - handleOffset, handleSize, handleSize)
+  context.fillRect(x - halfHandle, y - halfHandle, handleSize, handleSize)
+  context.fillRect(x + width - halfHandle, y - halfHandle, handleSize, handleSize)
+  context.fillRect(x - halfHandle, y + height - halfHandle, handleSize, handleSize)
+  context.fillRect(x + width - halfHandle, y + height - halfHandle, handleSize, handleSize)
 
   context.restore()
 }
