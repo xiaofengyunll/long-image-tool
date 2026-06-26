@@ -1001,7 +1001,7 @@ h2 {
 .title-font-field {
   display: grid;
   width: 100%;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr;
   gap: 10px;
 }
 

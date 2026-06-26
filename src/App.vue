@@ -1376,7 +1376,6 @@ async function exportConfigFile() {
                       :value="font.id"
                     />
                   </el-select>
-                  <el-button :icon="Setting" @click="openFontManagerDialog">管理字体</el-button>
                 </div>
                 <small v-if="!canImportCustomFonts" class="font-field-note">
                   当前环境不支持 FontFace API，无法导入自定义字体。
@@ -1788,6 +1787,9 @@ async function exportConfigFile() {
               <span>{{ Math.round(previewScale * 100) }}%</span>
               <el-slider v-model="previewScale" :min="0.25" :max="1" :step="0.05" />
             </div>
+            <el-badge :value="localTitleFonts.length" :hidden="localTitleFonts.length === 0">
+              <el-button :icon="Setting" @click="openFontManagerDialog">管理字体</el-button>
+            </el-badge>
             <el-button :icon="Edit" @click="addTextBoxDefault">添加文本框</el-button>
             <el-button :icon="RefreshLeft" :disabled="!store.canUndo()" @click="handleUndo">撤回</el-button>
             <el-button :icon="Refresh" @click="store.resetSettings()">重置</el-button>
