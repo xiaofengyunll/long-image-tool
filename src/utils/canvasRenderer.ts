@@ -894,6 +894,41 @@ function drawTextBox(context: CanvasRenderingContext2D, textBox: TextBox) {
   context.restore()
 }
 
+/**
+ * Draw a selection indicator overlay for a text box on the canvas.
+ * Draws a 2px dashed blue border around the text box rect and
+ * 4 small square handle indicators at each corner.
+ * @param context - Canvas 2D rendering context
+ * @param textBox - The text box to draw the selection overlay for
+ */
+export function drawTextBoxSelectionOverlay(
+  context: CanvasRenderingContext2D,
+  textBox: { id: string; x: number; y: number; width: number; height: number }
+): void {
+  const { x, y, width, height } = textBox
+  const handleSize = 6
+  const handleOffset = handleSize / 2
+  const borderColor = '#409EFF'
+  const borderWidth = 2
+
+  context.save()
+
+  // Draw dashed border
+  context.strokeStyle = borderColor
+  context.lineWidth = borderWidth
+  context.setLineDash([6, 3])
+  context.strokeRect(x, y, width, height)
+
+  // Draw 4 corner handles
+  context.fillStyle = borderColor
+  context.fillRect(x - handleOffset, y - handleOffset, handleSize, handleSize)
+  context.fillRect(x + width - handleOffset, y - handleOffset, handleSize, handleSize)
+  context.fillRect(x - handleOffset, y + height - handleOffset, handleSize, handleSize)
+  context.fillRect(x + width - handleOffset, y + height - handleOffset, handleSize, handleSize)
+
+  context.restore()
+}
+
 function roundedRect(context: CanvasRenderingContext2D, rect: LayoutRect, radius: number) {
   const normalizedRadius = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2))
   context.beginPath()
