@@ -79,7 +79,7 @@ export async function renderLongImageToCanvas(
   let drawnImages = 0
   for (const moduleLayout of layout.modules) {
     assertNotAborted(options.signal)
-    drawRoundedFill(context, moduleLayout.rect, settings.moduleRadius, settings.moduleBackgroundColor)
+    drawModuleBackground(context, moduleLayout.rect, settings)
     drawRoundedFill(context, moduleLayout.titleRect, settings.titleRadius, settings.titleBackgroundColor)
 
     if (moduleLayout.decorationRect) {
@@ -163,19 +163,144 @@ function drawRoundedFill(context: CanvasRenderingContext2D, rect: LayoutRect, ra
   context.restore()
 }
 
+function modulePath(
+  context: CanvasRenderingContext2D,
+  rect: LayoutRect,
+  radii: { topLeft: number; topRight: number; bottomRight: number; bottomLeft: number },
+  chamfer: { corners: Set<string>; distance: number },
+) {
+  const { x, y, width, height } = rect
+  const r = {
+    tl: clampRadius(radii.topLeft, width, height),
+    tr: clampRadius(radii.topRight, width, height),
+    br: clampRadius(radii.bottomRight, width, height),
+    bl: clampRadius(radii.bottomLeft, width, height),
+  }
+  const cd = clampChamferDistance(chamfer.distance, width, height)
+  const isChamfer = (corner: string) => chamfer.corners.has(corner) && cd > 0
+
+  context.beginPath()
+
+  // Top-left corner
+  if (isChamfer('topLeft')) {
+    context.moveTo(x, y + cd)
+    context.lineTo(x + cd, y)
+  } else if (r.tl > 0) {
+    context.moveTo(x + r.tl, y)
+    context.quadraticCurveTo(x, y, x, y + r.tl)
+  } else {
+    context.moveTo(x, y)
+  }
+
+  // Top edge → top-right corner
+  context.lineTo(x + width - (isChamfer('topRight') ? cd : r.tr))
+  if (isChamfer('topRight')) {
+    context.lineTo(x + width - cd, y)
+    context.lineTo(x + width, y + cd)
+  } else if (r.tr > 0) {
+    context.quadraticCurveTo(x + width, y, x + width, y + r.tr)
+  } else {
+    context.lineTo(x + width, y)
+  }
+
+  // Right edge → bottom-right corner
+  context.lineTo(x + width, y + height - (isChamfer('bottomRight') ? cd : r.br))
+  if (isChamfer('bottomRight')) {
+    context.lineTo(x + width, y + height - cd)
+    context.lineTo(x + width - cd, y + height)
+  } else if (r.br > 0) {
+    context.quadraticCurveTo(x + width, y + height, x + width - r.br, y + height)
+  } else {
+    context.lineTo(x + width, y + height)
+  }
+
+  // Bottom edge → bottom-left corner
+  context.lineTo(x + (isChamfer('bottomLeft') ? cd : r.bl), y + height)
+  if (isChamfer('bottomLeft')) {
+    context.lineTo(x + cd, y + height)
+    context.lineTo(x, y + height - cd)
+  } else if (r.bl > 0) {
+    context.quadraticCurveTo(x, y + height, x, y + height - r.bl)
+  } else {
+    context.lineTo(x, y + height)
+  }
+
+  context.closePath()
+}
+
+function clampRadius(radius: number, width: number, height: number) {
+  return Math.max(0, Math.min(radius, width / 2, height / 2))
+}
+
+function clampChamferDistance(distance: number, width: number, height: number) {
+  return Math.max(0, Math.min(distance, width / 2, height / 2))
+}
+
+function getModuleRadii(settings: WorkspaceSettings) {
+  if (settings.moduleRadiusIndependent) {
+    return {
+      topLeft: settings.moduleRadiusTopLeft,
+      topRight: settings.moduleRadiusTopRight,
+      bottomRight: settings.moduleRadiusBottomRight,
+      bottomLeft: settings.moduleRadiusBottomLeft,
+    }
+  }
+  return {
+    topLeft: settings.moduleRadius,
+    topRight: settings.moduleRadius,
+    bottomRight: settings.moduleRadius,
+    bottomLeft: settings.moduleRadius,
+  }
+}
+
+function getModuleChamfer(settings: WorkspaceSettings) {
+  if (!settings.moduleChamferEnabled) {
+    return { corners: new Set<string>(), distance: 0 }
+  }
+  return {
+    corners: new Set(settings.moduleChamferCorners),
+    distance: settings.moduleChamferDistance,
+  }
+}
+
+function drawModuleBackground(
+  context: CanvasRenderingContext2D,
+  rect: LayoutRect,
+  settings: WorkspaceSettings,
+) {
+  const radii = getModuleRadii(settings)
+  const chamfer = getModuleChamfer(settings)
+  context.save()
+  context.fillStyle = settings.moduleBackgroundColor
+  modulePath(context, rect, radii, chamfer)
+  context.fill()
+  context.restore()
+}
+
 function drawModuleBorder(context: CanvasRenderingContext2D, rect: LayoutRect, settings: WorkspaceSettings) {
   if (!settings.moduleBorderEnabled || settings.moduleBorderStyle === 'none' || settings.moduleBorderWidth <= 0) {
     return
   }
-
   const borderWidth = settings.moduleBorderWidth
   const borderRect = insetRect(rect, borderWidth / 2)
+  const radii = getModuleRadii(settings)
+  const adjustedRadii = {
+    topLeft: Math.max(0, radii.topLeft - borderWidth / 2),
+    topRight: Math.max(0, radii.topRight - borderWidth / 2),
+    bottomRight: Math.max(0, radii.bottomRight - borderWidth / 2),
+    bottomLeft: Math.max(0, radii.bottomLeft - borderWidth / 2),
+  }
+  const chamfer = getModuleChamfer(settings)
+  const adjustedChamfer = {
+    corners: chamfer.corners,
+    distance: Math.max(0, chamfer.distance - borderWidth / 2),
+  }
 
   context.save()
   context.strokeStyle = settings.moduleBorderColor
   context.lineWidth = borderWidth
   context.setLineDash(getBorderLineDash(settings.moduleBorderStyle, borderWidth))
-  roundedRect(context, borderRect, Math.max(0, settings.moduleRadius - borderWidth / 2))
+  modulePath(context, borderRect, adjustedRadii, adjustedChamfer)
   context.stroke()
   context.restore()
 }

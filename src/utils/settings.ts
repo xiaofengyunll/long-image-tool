@@ -33,6 +33,7 @@ export const DEFAULT_JPEG_QUALITY = 0.92
 const MODULE_BORDER_STYLES: ModuleBorderStyle[] = ['solid', 'dashed', 'dotted', 'none']
 const EXPORT_SCALE_MODES: ExportScaleMode[] = ['auto', 'original', 'compressed', 'custom']
 const CUSTOM_TITLE_FONT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const VALID_CHAMFER_CORNERS = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft']
 
 export const createDefaultSettings = (): WorkspaceSettings => ({
   backgroundColor: '#f5f7fb',
@@ -59,6 +60,14 @@ export const createDefaultSettings = (): WorkspaceSettings => ({
     left: 16,
   },
   moduleRadius: 8,
+  moduleRadiusIndependent: false,
+  moduleRadiusTopLeft: 8,
+  moduleRadiusTopRight: 8,
+  moduleRadiusBottomRight: 8,
+  moduleRadiusBottomLeft: 8,
+  moduleChamferEnabled: false,
+  moduleChamferCorners: [],
+  moduleChamferDistance: 16,
   moduleBackgroundColor: '#ffffff',
   moduleBorderEnabled: false,
   moduleBorderColor: '#d9e3ee',
@@ -106,6 +115,14 @@ export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings =>
   moduleGap: settings.moduleGap,
   modulePadding: cloneSpacing(settings.modulePadding),
   moduleRadius: settings.moduleRadius,
+  moduleRadiusIndependent: settings.moduleRadiusIndependent,
+  moduleRadiusTopLeft: settings.moduleRadiusTopLeft,
+  moduleRadiusTopRight: settings.moduleRadiusTopRight,
+  moduleRadiusBottomRight: settings.moduleRadiusBottomRight,
+  moduleRadiusBottomLeft: settings.moduleRadiusBottomLeft,
+  moduleChamferEnabled: settings.moduleChamferEnabled,
+  moduleChamferCorners: [...settings.moduleChamferCorners],
+  moduleChamferDistance: settings.moduleChamferDistance,
   moduleBackgroundColor: settings.moduleBackgroundColor,
   moduleBorderEnabled: settings.moduleBorderEnabled,
   moduleBorderColor: settings.moduleBorderColor,
@@ -160,6 +177,14 @@ export function areSettingsEqual(first: WorkspaceSettings, second: WorkspaceSett
     first.moduleGap === second.moduleGap &&
     areSpacingsEqual(first.modulePadding, second.modulePadding) &&
     first.moduleRadius === second.moduleRadius &&
+    first.moduleRadiusIndependent === second.moduleRadiusIndependent &&
+    first.moduleRadiusTopLeft === second.moduleRadiusTopLeft &&
+    first.moduleRadiusTopRight === second.moduleRadiusTopRight &&
+    first.moduleRadiusBottomRight === second.moduleRadiusBottomRight &&
+    first.moduleRadiusBottomLeft === second.moduleRadiusBottomLeft &&
+    first.moduleChamferEnabled === second.moduleChamferEnabled &&
+    areStringArraysEqual(first.moduleChamferCorners, second.moduleChamferCorners) &&
+    first.moduleChamferDistance === second.moduleChamferDistance &&
     first.moduleBackgroundColor === second.moduleBackgroundColor &&
     first.moduleBorderEnabled === second.moduleBorderEnabled &&
     first.moduleBorderColor === second.moduleBorderColor &&
@@ -209,6 +234,14 @@ export function areRenderSettingsEqual(first: WorkspaceSettings, second: Workspa
     first.moduleGap === second.moduleGap &&
     areSpacingsEqual(first.modulePadding, second.modulePadding) &&
     first.moduleRadius === second.moduleRadius &&
+    first.moduleRadiusIndependent === second.moduleRadiusIndependent &&
+    first.moduleRadiusTopLeft === second.moduleRadiusTopLeft &&
+    first.moduleRadiusTopRight === second.moduleRadiusTopRight &&
+    first.moduleRadiusBottomRight === second.moduleRadiusBottomRight &&
+    first.moduleRadiusBottomLeft === second.moduleRadiusBottomLeft &&
+    first.moduleChamferEnabled === second.moduleChamferEnabled &&
+    areStringArraysEqual(first.moduleChamferCorners, second.moduleChamferCorners) &&
+    first.moduleChamferDistance === second.moduleChamferDistance &&
     first.moduleBackgroundColor === second.moduleBackgroundColor &&
     first.moduleBorderEnabled === second.moduleBorderEnabled &&
     first.moduleBorderColor === second.moduleBorderColor &&
@@ -268,6 +301,14 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     moduleGap: nonNegativeNumberOrDefault(importedSettings.moduleGap, defaults.moduleGap),
     modulePadding: normalizeSpacing(importedSettings.modulePadding, defaults.modulePadding),
     moduleRadius: nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadius),
+    moduleRadiusIndependent: importedSettings.moduleRadiusIndependent === true,
+    moduleRadiusTopLeft: nonNegativeNumberOrDefault(importedSettings.moduleRadiusTopLeft, nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadiusTopLeft)),
+    moduleRadiusTopRight: nonNegativeNumberOrDefault(importedSettings.moduleRadiusTopRight, nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadiusTopRight)),
+    moduleRadiusBottomRight: nonNegativeNumberOrDefault(importedSettings.moduleRadiusBottomRight, nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadiusBottomRight)),
+    moduleRadiusBottomLeft: nonNegativeNumberOrDefault(importedSettings.moduleRadiusBottomLeft, nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadiusBottomLeft)),
+    moduleChamferEnabled: importedSettings.moduleChamferEnabled === true,
+    moduleChamferCorners: normalizeChamferCorners(importedSettings.moduleChamferCorners),
+    moduleChamferDistance: nonNegativeNumberOrDefault(importedSettings.moduleChamferDistance, defaults.moduleChamferDistance),
     moduleBackgroundColor: stringOrDefault(importedSettings.moduleBackgroundColor, defaults.moduleBackgroundColor),
     moduleBorderEnabled: importedSettings.moduleBorderEnabled === true,
     moduleBorderColor: stringOrDefault(importedSettings.moduleBorderColor, defaults.moduleBorderColor),
@@ -314,6 +355,11 @@ export function getBuiltInTitleFontByName(name: string) {
   return BUILT_IN_TITLE_FONTS.find((font) => normalizeFontName(font.name) === normalizedName)
 }
 
+function normalizeChamferCorners(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((c): c is string => typeof c === 'string' && VALID_CHAMFER_CORNERS.includes(c))
+}
+
 function cloneSpacing(spacing: EdgeSpacing): EdgeSpacing {
   return {
     top: spacing.top,
@@ -325,6 +371,11 @@ function cloneSpacing(spacing: EdgeSpacing): EdgeSpacing {
 
 function areSpacingsEqual(first: EdgeSpacing, second: EdgeSpacing) {
   return first.top === second.top && first.right === second.right && first.bottom === second.bottom && first.left === second.left
+}
+
+function areStringArraysEqual(first: string[], second: string[]) {
+  if (first.length !== second.length) return false
+  return first.every((value, index) => value === second[index])
 }
 
 function areRowCropRatiosEqual(firstRules: RowCropRatioRule[], secondRules: RowCropRatioRule[]) {

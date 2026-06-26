@@ -46,6 +46,18 @@ export interface RowCropRatioRule {
 export type ModuleBorderStyle = 'solid' | 'dashed' | 'dotted' | 'none'
 export type ExportScaleMode = 'auto' | 'original' | 'compressed' | 'custom'
 
+export interface ModuleCornerRadius {
+  topLeft: number
+  topRight: number
+  bottomRight: number
+  bottomLeft: number
+}
+
+export interface ModuleChamferConfig {
+  corners: ('topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft')[]
+  distance: number
+}
+
 export interface WorkspaceSettings extends TitleFontReference {
   backgroundColor: string
   padding: EdgeSpacing
@@ -55,7 +67,15 @@ export interface WorkspaceSettings extends TitleFontReference {
   footerBackgroundColor: string | null
   moduleGap: number
   modulePadding: EdgeSpacing
-  moduleRadius: number
+  moduleRadius: number // keep as unified/default value
+  moduleRadiusIndependent: boolean
+  moduleRadiusTopLeft: number
+  moduleRadiusTopRight: number
+  moduleRadiusBottomRight: number
+  moduleRadiusBottomLeft: number
+  moduleChamferEnabled: boolean
+  moduleChamferCorners: string[]
+  moduleChamferDistance: number
   moduleBackgroundColor: string
   moduleBorderEnabled: boolean
   moduleBorderColor: string

@@ -1172,8 +1172,31 @@ async function exportConfigFile() {
                   <el-input-number v-model="settings.moduleGap" :min="0" :step="4" controls-position="right" />
                 </el-form-item>
                 <el-form-item label="模块圆角">
-                  <el-input-number v-model="settings.moduleRadius" :min="0" :step="2" controls-position="right" />
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <el-switch v-model="settings.moduleRadiusIndependent" active-text="分别设置" inactive-text="统一" size="small" />
+                  </div>
                 </el-form-item>
+                <template v-if="settings.moduleRadiusIndependent">
+                  <div class="form-grid">
+                    <el-form-item label="左上圆角">
+                      <el-input-number v-model="settings.moduleRadiusTopLeft" :min="0" :step="2" controls-position="right" />
+                    </el-form-item>
+                    <el-form-item label="右上圆角">
+                      <el-input-number v-model="settings.moduleRadiusTopRight" :min="0" :step="2" controls-position="right" />
+                    </el-form-item>
+                    <el-form-item label="右下圆角">
+                      <el-input-number v-model="settings.moduleRadiusBottomRight" :min="0" :step="2" controls-position="right" />
+                    </el-form-item>
+                    <el-form-item label="左下圆角">
+                      <el-input-number v-model="settings.moduleRadiusBottomLeft" :min="0" :step="2" controls-position="right" />
+                    </el-form-item>
+                  </div>
+                </template>
+                <template v-else>
+                  <el-form-item label="">
+                    <el-input-number v-model="settings.moduleRadius" :min="0" :step="2" controls-position="right" />
+                  </el-form-item>
+                </template>
               </div>
               <el-form-item label="模块背景色">
                 <div class="color-picker-field">
@@ -1225,6 +1248,22 @@ async function exportConfigFile() {
                   </el-select>
                 </el-form-item>
               </div>
+              <el-form-item label="模块斜切">
+                <el-switch v-model="settings.moduleChamferEnabled" active-text="开启" inactive-text="关闭" />
+              </el-form-item>
+              <template v-if="settings.moduleChamferEnabled">
+                <el-form-item label="斜切角选择">
+                  <el-checkbox-group v-model="settings.moduleChamferCorners">
+                    <el-checkbox label="topLeft">左上</el-checkbox>
+                    <el-checkbox label="topRight">右上</el-checkbox>
+                    <el-checkbox label="bottomRight">右下</el-checkbox>
+                    <el-checkbox label="bottomLeft">左下</el-checkbox>
+                  </el-checkbox-group>
+                </el-form-item>
+                <el-form-item label="斜切距离">
+                  <el-input-number v-model="settings.moduleChamferDistance" :min="0" :step="2" controls-position="right" />
+                </el-form-item>
+              </template>
               <div class="form-grid">
                 <el-form-item label="模块上内边距">
                   <el-input-number v-model="settings.modulePadding.top" :min="0" :step="4" controls-position="right" />
