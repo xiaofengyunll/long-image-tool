@@ -52,6 +52,7 @@ import {
   type PsbTemplateLayerRole,
 } from './types/psb'
 import type { ImportSlot, LocalTitleFontRecord, RowCropRatioRule, WorkspaceSettings } from './types/workspace'
+import type { TextBoxStyle } from './types/textBox'
 
 const store = useWorkspaceStore()
 const {
@@ -721,10 +722,11 @@ function handleDocumentKeydown(event: KeyboardEvent) {
   }
 }
 
-function handlePreviewWheel(event: WheelEvent) {
-  if (!event.ctrlKey) return
+function handlePreviewWheel(event: Event) {
+  const wheelEvent = event as WheelEvent
+  if (!wheelEvent.ctrlKey) return
   event.preventDefault()
-  const delta = -Math.sign(event.deltaY) * 0.05
+  const delta = -Math.sign(wheelEvent.deltaY) * 0.05
   previewScale.value = Math.max(0.1, Math.min(5, previewScale.value + delta))
 }
 
@@ -1628,19 +1630,19 @@ async function exportConfigFile() {
                 <el-form-item label="颜色">
                   <el-color-picker
                     :model-value="tb.style.color"
-                    @update:model-value="(val: string) => store.updateTextBox(tb.id, { style: { ...tb.style, color: val } })"
+                    @update:model-value="(val: string | null) => store.updateTextBox(tb.id, { style: { ...tb.style, color: val || '#20242a' } })"
                   />
                 </el-form-item>
                 <div style="display:flex;gap:8px;align-items:center">
                   <el-checkbox
                     :model-value="tb.style.bold"
-                    @update:model-value="(val: boolean) => store.updateTextBox(tb.id, { style: { ...tb.style, bold: val } })"
+                    @update:model-value="(val: any) => store.updateTextBox(tb.id, { style: { ...tb.style, bold: Boolean(val) } })"
                   >
                     加粗
                   </el-checkbox>
                   <el-checkbox
                     :model-value="tb.style.italic"
-                    @update:model-value="(val: boolean) => store.updateTextBox(tb.id, { style: { ...tb.style, italic: val } })"
+                    @update:model-value="(val: any) => store.updateTextBox(tb.id, { style: { ...tb.style, italic: Boolean(val) } })"
                   >
                     斜体
                   </el-checkbox>
@@ -1648,7 +1650,7 @@ async function exportConfigFile() {
                 <el-form-item label="对齐">
                   <el-radio-group
                     :model-value="tb.style.textAlign"
-                    @update:model-value="(val: string) => store.updateTextBox(tb.id, { style: { ...tb.style, textAlign: val as 'left' | 'center' | 'right' } })"
+                    @update:model-value="(val: any) => store.updateTextBox(tb.id, { style: { ...tb.style, textAlign: val as TextBoxStyle['textAlign'] } })"
                   >
                     <el-radio value="left">左</el-radio>
                     <el-radio value="center">中</el-radio>

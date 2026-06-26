@@ -200,7 +200,7 @@ function modulePath(
   }
 
   // Top edge → top-right corner
-  context.lineTo(x + width - (isChamfer('topRight') ? cd : r.tr))
+  context.lineTo(x + width - (isChamfer('topRight') ? cd : r.tr), y)
   if (isChamfer('topRight')) {
     context.lineTo(x + width - cd, y)
     context.lineTo(x + width, y + cd)
