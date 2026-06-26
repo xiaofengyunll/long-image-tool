@@ -27,6 +27,7 @@ import {
   normalizeImportedSettings,
 } from '../utils/settings'
 import { clearCanvasImageCache } from '../utils/canvasRenderer'
+import { createUndoStack } from '../utils/undoStack'
 import { resolveAvailableTitleFontReference } from '../utils/fontRuntime'
 import { computeLongImageLayout } from '../utils/layout'
 import type {
@@ -158,6 +159,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         count: 1,
         updatedAt: formatTime(),
       }
+      pushUndoSnapshot()
       bumpRenderRevision()
 
       progress.stage = hasRequiredImages.value ? 'ready' : 'importing'
@@ -432,6 +434,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       Boolean(nextDecorationImage)
     const replacedImages: Array<TemplateImage | null> = []
 
+    pushUndoSnapshot()
     Object.assign(settings, cloneSettings(nextSettings))
     Object.assign(appliedSettings, cloneSettings(nextSettings))
 
@@ -489,6 +492,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function resetSettings() {
     const defaultSettings = createDefaultSettings()
+    pushUndoSnapshot()
     Object.assign(settings, cloneSettings(defaultSettings))
     Object.assign(appliedSettings, cloneSettings(defaultSettings))
     if (moduleDecorationImage.value?.objectUrl === appliedModuleDecorationImage.value?.objectUrl) {
@@ -552,6 +556,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       return
     }
 
+    pushUndoSnapshot()
     releaseImageIfUnused(moduleDecorationImage.value, appliedModuleDecorationImage.value)
     moduleDecorationImage.value = null
     progress.stage = 'ready'
@@ -565,6 +570,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       return
     }
 
+    pushUndoSnapshot()
     moduleItem.title = String(title)
   }
 
@@ -578,6 +584,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const nextModules = [...modules.value]
     const [movedModule] = nextModules.splice(currentIndex, 1)
     nextModules.splice(nextIndex, 0, movedModule)
+    pushUndoSnapshot()
     modules.value = normalizeModuleOrders(nextModules)
   }
 
@@ -595,6 +602,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const nextModules = [...modules.value]
     const [movedModule] = nextModules.splice(currentIndex, 1)
     nextModules.splice(nextIndex, 0, movedModule)
+    pushUndoSnapshot()
     modules.value = normalizeModuleOrders(nextModules)
   }
 
@@ -606,6 +614,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     try {
       releaseModules()
       errors.value = []
+      pushUndoSnapshot()
       const result = await parseAssets(assets, knownModuleNames, ({ done, total, message }) => {
         progress.stage = 'importing'
         progress.percent = total === 0 ? 40 : 40 + Math.round((done / total) * 50)
@@ -712,6 +721,51 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     renderRevision.value += 1
   }
 
+  const undoStack = createUndoStack({ maxSteps: 30 })
+
+  function serializeUndoState(): string {
+    return JSON.stringify({
+      settings: cloneSettings(settings),
+      modules: modules.value.map((m) => ({
+        id: m.id,
+        order: m.order,
+        title: m.title,
+        images: m.images.map((img) => img.id),
+      })),
+      headerImageUrl: headerImage.value?.objectUrl ?? null,
+      footerImageUrl: footerImage.value?.objectUrl ?? null,
+      decorationImageUrl: moduleDecorationImage.value?.objectUrl ?? null,
+    })
+  }
+
+  function pushUndoSnapshot() {
+    undoStack.push(serializeUndoState())
+  }
+
+  function undo() {
+    const snapshot = undoStack.pop()
+    if (!snapshot) return false
+
+    try {
+      const state = JSON.parse(snapshot.data)
+      Object.assign(settings, cloneSettings(state.settings))
+      Object.assign(appliedSettings, cloneSettings(state.settings))
+      modules.value = state.modules.map((m: any) => {
+        const existing = modules.value.find((x) => x.id === m.id)
+        return existing ? { ...existing, order: m.order, title: m.title } : existing
+      })
+      appliedModules.value = cloneModules(modules.value)
+      bumpRenderRevision()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function canUndo() {
+    return undoStack.canUndo()
+  }
+
   return {
     settings,
     appliedSettings,
@@ -755,5 +809,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     completeRender,
     failRender,
     resetSettings,
+    undo,
+    canUndo,
+    pushUndoSnapshot,
   }
 })

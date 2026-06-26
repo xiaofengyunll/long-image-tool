@@ -14,6 +14,7 @@ import {
   Picture,
   Plus,
   Refresh,
+  RefreshLeft,
   Setting,
   UploadFilled,
   View,
@@ -678,6 +679,27 @@ function handleDocumentMouseDown(event: MouseEvent) {
 function handleDocumentKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     closePsbLayerContextMenu()
+  }
+
+  // Ctrl+Z undo — only when focus is not in an input
+  if (event.ctrlKey && !event.shiftKey && !event.metaKey && event.key === 'z') {
+    const target = event.target as HTMLElement | null
+    const isEditing =
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable)
+    if (!isEditing) {
+      event.preventDefault()
+      handleUndo()
+    }
+  }
+}
+
+function handleUndo() {
+  const undone = store.undo()
+  if (!undone) {
+    ElMessage.info('没有可以撤回的操作')
   }
 }
 
@@ -1595,6 +1617,7 @@ async function exportConfigFile() {
               <span>{{ Math.round(previewScale * 100) }}%</span>
               <el-slider v-model="previewScale" :min="0.25" :max="1" :step="0.05" />
             </div>
+            <el-button :icon="RefreshLeft" :disabled="!store.canUndo()" @click="handleUndo">撤回</el-button>
             <el-button :icon="Refresh" @click="store.resetSettings()">重置</el-button>
             <el-button v-if="isExporting && activeExportController" type="danger" plain @click="cancelExport">
               取消导出
