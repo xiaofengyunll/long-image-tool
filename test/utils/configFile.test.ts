@@ -121,14 +121,18 @@ describe('configFile utilities', () => {
   })
 
   it('returns normalized settings instead of raw parsed settings', async () => {
+    const legacySettings = createDefaultSettings() as unknown as Record<string, unknown>
+    delete legacySettings.titleFontId
+    delete legacySettings.titleFontName
+
     const config = await readWorkspaceConfigFile(
       configFile({
         ...validConfig(),
         settings: {
-          ...createDefaultSettings(),
+          ...legacySettings,
           columns: 2.9,
           imageWidth: -1,
-          titleFontFamily: 'Papyrus',
+          titleFontFamily: 'Georgia',
           rowCropRatios: '1:0.75\n2:8',
           unknownNestedField: 'ignored',
         },
@@ -137,9 +141,25 @@ describe('configFile utilities', () => {
 
     expect(config.settings.columns).toBe(2)
     expect(config.settings.imageWidth).toBe(320)
-    expect(config.settings.titleFontFamily).toBe('Microsoft YaHei')
+    expect(config.settings.titleFontId).toBe('builtin:georgia')
+    expect(config.settings.titleFontName).toBe('Georgia')
     expect(config.settings.rowCropRatios).toEqual([{ row: 1, ratio: 0.75 }])
+    expect(config.settings.footerBackgroundColor).toBeNull()
     expect('unknownNestedField' in config.settings).toBe(false)
+  })
+
+  it('imports and preserves a configured footer area background color', async () => {
+    const config = await readWorkspaceConfigFile(
+      configFile({
+        ...validConfig(),
+        settings: {
+          ...createDefaultSettings(),
+          footerBackgroundColor: '#123456',
+        },
+      }),
+    )
+
+    expect(config.settings.footerBackgroundColor).toBe('#123456')
   })
 
   it('rejects unsupported versions, incomplete configs, and invalid JSON', async () => {
@@ -242,15 +262,19 @@ describe('configFile utilities', () => {
       byteLength: 128,
     })
 
-    const result = await downloadWorkspaceConfigFile(validConfig(), 'long-image-config')
+    const config = validConfig()
+    config.settings.footerBackgroundColor = '#123456'
+    const result = await downloadWorkspaceConfigFile(config, 'long-image-config')
     const invokePayload = invokeMock.mock.calls[0][1].input
+    const exportedConfig = JSON.parse(atob(invokePayload.base64))
 
     expect(saveMock).toHaveBeenCalledWith({
       defaultPath: 'long-image-config.json',
       filters: [{ name: 'JSON Config', extensions: ['json'] }],
     })
     expect(invokePayload.path).toBe('G:\\exports\\long-image-config.json')
-    expect(atob(invokePayload.base64)).toContain('"version": 1')
+    expect(exportedConfig.version).toBe(1)
+    expect(exportedConfig.settings.footerBackgroundColor).toBe('#123456')
     expect(result).toEqual({
       fileName: 'long-image-config.json',
       size: 128,

@@ -79,6 +79,7 @@ describe('computeLongImageLayout', () => {
     expect(layout.modules[0].rows[1].isLastIncompleteRow).toBe(true)
     expect(layout.modules[0].rows[1].imageWidth).toBe(210)
     expect(layout.footer?.rect).toEqual({ x: 10, y: 444, width: 214, height: 53.5 })
+    expect(layout.footerAreaRect).toEqual({ x: 0, y: 441, width: 244, height: 60.5 })
     expect(layout.height).toBe(501.5)
     expect(layout.stats).toEqual({ moduleCount: 1, imageCount: 3, rowCount: 2 })
   })
@@ -120,6 +121,74 @@ describe('computeLongImageLayout', () => {
     expect(layout.modules[0].imageGridRect.height).toBe(0)
     expect(layout.footer?.rect.width).toBe(1)
     expect(layout.footer?.rect.x).toBe(243)
+    expect(layout.footerAreaRect).toEqual({ x: 0, y: layout.modules[0].rect.y + layout.modules[0].rect.height + 9, width: 244, height: layout.height - (layout.modules[0].rect.y + layout.modules[0].rect.height + 9) })
     expect(layout.height).toBeCloseTo(layout.footer!.rect.y + layout.footer!.rect.height + 3)
+  })
+
+  it('places enabled transitions in the body without covering templates or modules', () => {
+    const settings = layoutSettings()
+    settings.headerTransitionEnabled = true
+    settings.headerTransitionHeight = 40
+    settings.footerTransitionEnabled = true
+    settings.footerTransitionHeight = 30
+
+    const layout = computeLongImageLayout({
+      settings,
+      headerImage: template('header.png', 244, 61),
+      footerImage: template('footer.png', 214, 53.5),
+      decorationImage: null,
+      modules: [moduleItem('模块A', [])],
+    })
+
+    expect(layout.header?.rect).toEqual({ x: 0, y: 0, width: 244, height: 61 })
+    expect(layout.headerTransitionRect).toEqual({ x: 0, y: 61, width: 244, height: 40 })
+    expect(layout.modules[0].rect.y).toBe(108)
+    expect(layout.footerTransitionRect?.y).toBe(layout.modules[0].rect.y + layout.modules[0].rect.height + 9 + 3)
+    expect(layout.footer?.rect.y).toBe(layout.footerTransitionRect!.y + 30)
+    expect(layout.footerAreaRect?.y).toBe(layout.footerTransitionRect!.y + layout.footerTransitionRect!.height)
+    expect(layout.headerTransitionRect!.y + layout.headerTransitionRect!.height).toBeLessThanOrEqual(layout.modules[0].rect.y)
+    expect(layout.modules[0].rect.y + layout.modules[0].rect.height).toBeLessThanOrEqual(layout.footerTransitionRect!.y)
+  })
+
+  it('does not reserve transition space without the matching template and preserves legacy layout when disabled', () => {
+    const settings = layoutSettings()
+    const input = {
+      settings,
+      headerImage: template('header.png', 508, 127),
+      footerImage: template('footer.png', 400, 100),
+      decorationImage: null,
+      modules: [moduleItem('模块A', [])],
+    }
+    const legacy = computeLongImageLayout(input)
+
+    settings.headerTransitionEnabled = true
+    settings.headerTransitionHeight = 300
+    const headerOnly = computeLongImageLayout(input)
+    expect(headerOnly.headerTransitionRect?.height).toBe(240)
+    expect(headerOnly.footerTransitionRect).toBeNull()
+    expect(headerOnly.modules[0].rect.y).toBe(legacy.modules[0].rect.y + 240)
+
+    const missingHeader = computeLongImageLayout({ ...input, headerImage: null })
+    expect(missingHeader.headerTransitionRect).toBeNull()
+  })
+
+  it('keeps single-sided transitions valid without body modules', () => {
+    const settings = layoutSettings()
+    settings.headerTransitionEnabled = true
+    settings.headerTransitionHeight = 24
+    settings.footerTransitionEnabled = false
+
+    const layout = computeLongImageLayout({
+      settings,
+      headerImage: template('header.png', 244, 61),
+      footerImage: template('footer.png', 214, 53.5),
+      decorationImage: null,
+      modules: [],
+    })
+
+    expect(layout.headerTransitionRect).toEqual({ x: 0, y: 61, width: 244, height: 24 })
+    expect(layout.footerTransitionRect).toBeNull()
+    expect(layout.footer?.rect.y).toBe(61 + 24 + 3)
+    expect(layout.height).toBeCloseTo(layout.footer!.rect.y + layout.footer!.rect.height + 4)
   })
 })

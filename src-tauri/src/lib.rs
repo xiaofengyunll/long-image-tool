@@ -1,7 +1,12 @@
 use base64::Engine;
 use psb_forge::parser::{ParseErrorDto, ParseResult};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Take};
+use std::path::Path;
+use tauri_plugin_dialog::DialogExt;
+
+const MAX_FONT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +39,13 @@ struct SaveExportFileInput {
 struct SaveExportFileResult {
     path: String,
     byte_length: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ReadFontFileResult {
+    file_name: String,
+    base64: String,
 }
 
 async fn parse_psb_impl(input: String) -> Result<ParseResult, ParseErrorDto> {
@@ -108,9 +120,7 @@ async fn export_psb_layer_image(
     export_psb_layer_image_impl(input).await
 }
 
-async fn save_export_file_impl(
-    input: SaveExportFileInput,
-) -> Result<SaveExportFileResult, String> {
+async fn save_export_file_impl(input: SaveExportFileInput) -> Result<SaveExportFileResult, String> {
     tauri::async_runtime::spawn_blocking(move || save_export_file_blocking(input))
         .await
         .map_err(|error| format!("导出文件写入任务失败：{error}"))?
@@ -138,6 +148,94 @@ async fn save_export_file(input: SaveExportFileInput) -> Result<SaveExportFileRe
     save_export_file_impl(input).await
 }
 
+#[tauri::command]
+async fn select_font_file(app: tauri::AppHandle) -> Result<Option<ReadFontFileResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = app
+            .dialog()
+            .file()
+            .add_filter("Font File", &["ttf", "otf", "woff", "woff2"])
+            .blocking_pick_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let path = selected
+            .into_path()
+            .map_err(|error| format!("字体文件路径无效：{error}"))?;
+        read_font_file_blocking(&path).map(Some)
+    })
+    .await
+    .map_err(|error| format!("字体文件读取任务失败：{error}"))?
+}
+
+fn read_font_file_blocking(font_path: &Path) -> Result<ReadFontFileResult, String> {
+    let font_path = font_path
+        .canonicalize()
+        .map_err(|error| format!("字体文件路径无效：{error}"))?;
+    let metadata =
+        fs::metadata(&font_path).map_err(|error| format!("字体文件元数据读取失败：{error}"))?;
+    if !metadata.is_file() {
+        return Err("所选路径不是普通字体文件".to_string());
+    }
+    if metadata.len() == 0 {
+        return Err("字体文件不能为空".to_string());
+    }
+    if metadata.len() > MAX_FONT_FILE_BYTES {
+        return Err(format!(
+            "字体文件过大，最大支持 {} MB",
+            MAX_FONT_FILE_BYTES / 1024 / 1024
+        ));
+    }
+
+    let extension = font_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .ok_or_else(|| "仅支持 ttf、otf、woff 和 woff2 字体文件".to_string())?;
+    if !matches!(extension.as_str(), "ttf" | "otf" | "woff" | "woff2") {
+        return Err("仅支持 ttf、otf、woff 和 woff2 字体文件".to_string());
+    }
+
+    let file_name = font_path
+        .file_name()
+        .and_then(|file_name| file_name.to_str())
+        .filter(|file_name| !file_name.is_empty())
+        .ok_or_else(|| "无法读取字体文件名".to_string())?;
+    let file = File::open(&font_path).map_err(|error| format!("字体文件读取失败：{error}"))?;
+    let mut reader: Take<File> = file.take(MAX_FONT_FILE_BYTES + 1);
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    reader
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("字体文件读取失败：{error}"))?;
+    if bytes.len() as u64 > MAX_FONT_FILE_BYTES {
+        return Err(format!(
+            "字体文件过大，最大支持 {} MB",
+            MAX_FONT_FILE_BYTES / 1024 / 1024
+        ));
+    }
+    if !has_supported_font_signature(&bytes) {
+        return Err("字体文件内容无效或格式不受支持".to_string());
+    }
+
+    Ok(ReadFontFileResult {
+        file_name: file_name.to_string(),
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+fn has_supported_font_signature(bytes: &[u8]) -> bool {
+    matches!(
+        bytes.get(..4),
+        Some([0x00, 0x01, 0x00, 0x00])
+            | Some(b"OTTO")
+            | Some(b"true")
+            | Some(b"typ1")
+            | Some(b"ttcf")
+            | Some(b"wOFF")
+            | Some(b"wOF2")
+    )
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -145,7 +243,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             parse_psb,
             export_psb_layer_image,
-            save_export_file
+            save_export_file,
+            select_font_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -155,6 +254,7 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::env;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -287,18 +387,116 @@ mod tests {
                 .as_nanos()
         ));
 
-        let result =
-            tauri::async_runtime::block_on(save_export_file_impl(SaveExportFileInput {
-                path: path.to_string_lossy().into_owned(),
-                base64: "aW1hZ2U=".to_string(),
-            }))
-            .expect("export bytes should be written");
+        let result = tauri::async_runtime::block_on(save_export_file_impl(SaveExportFileInput {
+            path: path.to_string_lossy().into_owned(),
+            base64: "aW1hZ2U=".to_string(),
+        }))
+        .expect("export bytes should be written");
 
         assert_eq!(path.to_string_lossy(), result.path);
         assert_eq!(5, result.byte_length);
-        assert_eq!(b"image", fs::read(&path).expect("export file should exist").as_slice());
+        assert_eq!(
+            b"image",
+            fs::read(&path)
+                .expect("export file should exist")
+                .as_slice()
+        );
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn read_font_file_impl_reads_supported_font_bytes() {
+        let path = env::temp_dir().join(format!(
+            "long-image-tool-font-command-fixture-{}-{}.woff2",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos()
+        ));
+        fs::write(&path, b"wOF2font-data").expect("fixture should be written");
+
+        let result = read_font_file_blocking(&path).expect("supported font should be read");
+
+        assert_eq!(
+            path.file_name()
+                .and_then(|file_name| file_name.to_str())
+                .unwrap(),
+            result.file_name
+        );
+        assert_eq!("d09GMmZvbnQtZGF0YQ==", result.base64);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn read_font_file_impl_rejects_unsupported_extension_before_reading() {
+        let path = env::temp_dir().join(format!(
+            "long-image-tool-font-command-fixture-{}-{}.txt",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos()
+        ));
+        fs::write(&path, b"wOF2font-data").expect("fixture should be written");
+
+        let error =
+            read_font_file_blocking(&path).expect_err("unsupported extension should be rejected");
+
+        assert_eq!("仅支持 ttf、otf、woff 和 woff2 字体文件", error);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn read_font_file_impl_rejects_invalid_signature() {
+        let path = font_fixture_path("ttf");
+        fs::write(&path, b"not-a-real-font").expect("fixture should be written");
+
+        let error =
+            read_font_file_blocking(&path).expect_err("invalid font signature should be rejected");
+
+        assert_eq!("字体文件内容无效或格式不受支持", error);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn read_font_file_impl_rejects_directory_and_missing_path() {
+        let directory = env::temp_dir();
+        let directory_error =
+            read_font_file_blocking(&directory).expect_err("directory should be rejected");
+        assert_eq!("所选路径不是普通字体文件", directory_error);
+
+        let missing = font_fixture_path("woff");
+        let missing_error =
+            read_font_file_blocking(&missing).expect_err("missing path should be rejected");
+        assert!(missing_error.starts_with("字体文件路径无效："));
+    }
+
+    #[test]
+    fn read_font_file_impl_rejects_oversized_file_before_reading() {
+        let path = font_fixture_path("woff2");
+        let file = File::create(&path).expect("fixture should be created");
+        file.set_len(MAX_FONT_FILE_BYTES + 1)
+            .expect("fixture size should be set");
+
+        let error = read_font_file_blocking(&path).expect_err("oversized font should be rejected");
+
+        assert_eq!("字体文件过大，最大支持 32 MB", error);
+        let _ = fs::remove_file(path);
+    }
+
+    fn font_fixture_path(extension: &str) -> PathBuf {
+        env::temp_dir().join(format!(
+            "long-image-tool-font-command-fixture-{}-{}.{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos(),
+            extension
+        ))
     }
 
     fn small_psb_fixture() -> Vec<u8> {

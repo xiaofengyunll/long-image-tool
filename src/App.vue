@@ -18,14 +18,28 @@ import {
   UploadFilled,
   View,
 } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspaceStore } from './stores/workspace'
-import { assessCanvasExportRisk, exportCanvasToFile, resolveHighQualityExportPixelRatio } from './utils/canvasExport'
+import { saveExportBlob } from './utils/canvasExport'
 import { renderLongImageToCanvas } from './utils/canvasRenderer'
+import {
+  optimizeCanvasExport,
+  resolveExportPixelRatio,
+  type ExportOptimizationProgress,
+} from './utils/exportOptimizer'
 import { getSupportedArchiveFormatLabel, supportedArchiveAccept } from './utils/fileImport'
+import {
+  registerLocalTitleFont,
+  resolveTitleFontById,
+  supportsCustomTitleFonts,
+  unregisterLocalTitleFont,
+  validateTitleFontFile,
+} from './utils/fontRuntime'
+import { selectDesktopFontFile } from './utils/fontFilePicker'
+import { LocalTitleFontLibrary } from './utils/localFontLibrary'
 import { formatPsbParseError, isTauriDesktopRuntime } from './utils/psbImport'
 import { derivePsbTemplateConfigPatch, matchPsbTemplateLayers } from './utils/psbTemplate'
-import { BUILT_IN_TITLE_FONT_FAMILIES } from './types/workspace'
+import { BUILT_IN_TITLE_FONTS } from './types/workspace'
 import {
   DEFAULT_PSB_TEMPLATE_LAYER_NAME_CONFIG,
   type PsbCornerRadius,
@@ -35,7 +49,7 @@ import {
   type PsbTemplateLayerNameConfig,
   type PsbTemplateLayerRole,
 } from './types/psb'
-import type { ImportSlot, RowCropRatioRule } from './types/workspace'
+import type { ImportSlot, LocalTitleFontRecord, RowCropRatioRule, WorkspaceSettings } from './types/workspace'
 
 const store = useWorkspaceStore()
 const {
@@ -114,19 +128,98 @@ const appliedFormatLabel = computed(() => appliedSettings.value.exportFormat.toU
 const estimatedMegaPixels = computed(() =>
   assetStats.value ? (assetStats.value.estimatedPixels / 1_000_000).toFixed(2) : '0.00',
 )
-const titleFontOptions = BUILT_IN_TITLE_FONT_FAMILIES
+const localTitleFontLibrary = new LocalTitleFontLibrary()
+const localTitleFonts = ref<LocalTitleFontRecord[]>([])
+const titleFontOptions = computed(() =>
+  [
+    ...BUILT_IN_TITLE_FONTS.map((font) => ({ ...font, source: 'built-in' as const })),
+    ...localTitleFonts.value.map((font) => ({ id: font.id, name: font.name, source: 'local' as const })),
+  ].filter((font) => resolveTitleFontById(font.id).status === 'available'),
+)
+const unavailableLocalTitleFontCount = computed(
+  () => localTitleFonts.value.filter((font) => resolveTitleFontById(font.id).status === 'missing').length,
+)
+const selectedTitleFontId = computed({
+  get: () => settings.value.titleFontId,
+  set: (fontId: string) => {
+    const font = titleFontOptions.value.find((item) => item.id === fontId)
+    if (font) {
+      settings.value.titleFontId = font.id
+      settings.value.titleFontName = font.name
+    }
+  },
+})
 const moduleBorderStyleOptions = [
   { label: '实线', value: 'solid' },
   { label: '虚线', value: 'dashed' },
   { label: '点线', value: 'dotted' },
   { label: '无边框', value: 'none' },
 ]
+const exportScaleModeOptions = [
+  {
+    label: '自动高清',
+    value: 'auto',
+    description: '在可导出范围内自动选择较高清晰度，图片更清晰，但文件体积和内存占用可能更大。',
+  },
+  {
+    label: '原始尺寸',
+    value: 'original',
+    description: '按长图布局的原始像素尺寸导出，不额外放大，清晰度与文件体积相对均衡。',
+  },
+  {
+    label: '压缩尺寸',
+    value: 'compressed',
+    description: '按较低像素倍率导出，可减小导出文件体积，但图片清晰度会有所下降。',
+  },
+  {
+    label: '自定义倍率',
+    value: 'custom',
+    description: '按用户设置的倍率导出；倍率越高越清晰，文件体积、内存占用和导出失败风险也越高。',
+  },
+]
+type ColorSettingKey =
+  | 'backgroundColor'
+  | 'footerBackgroundColor'
+  | 'moduleBackgroundColor'
+  | 'moduleBorderColor'
+  | 'titleColor'
+  | 'titleBackgroundColor'
+
+interface EyeDropperResult {
+  sRGBHex: string
+}
+
+interface EyeDropperInstance {
+  open: () => Promise<EyeDropperResult>
+}
+
+interface EyeDropperConstructor {
+  new (): EyeDropperInstance
+}
+
+const targetFileSizeHelp = '该大小非精确值，实际导出图片大小会存在小幅度偏差'
+const activeExportScaleHelp = ref<string | null>(null)
 const rowCropPanelOpen = ref(false)
 const rowCropRuleCount = computed(() => settings.value.rowCropRatios.length)
 const previewScale = ref(0.58)
 const previewCanvas = ref<HTMLCanvasElement | null>(null)
 const isExporting = ref(false)
+const exportProgressDetail = ref<ExportOptimizationProgress | null>(null)
 const isConfigExporting = ref(false)
+const isAddFontDialogOpen = ref(false)
+const isAddingFont = ref(false)
+const isSelectingFontFile = ref(false)
+const editingFontId = ref<string | null>(null)
+const addFontName = ref('')
+const addFontFile = ref<File | null>(null)
+const addFontFileInput = ref<HTMLInputElement | null>(null)
+const addFontError = ref('')
+const canImportCustomFonts = computed(() => supportsCustomTitleFonts())
+const isEditingFont = computed(() => editingFontId.value !== null)
+const editingFont = computed(() => localTitleFonts.value.find((font) => font.id === editingFontId.value) ?? null)
+const fontEditorFileName = computed(() => addFontFile.value?.name ?? editingFont.value?.fileName ?? '尚未选择文件')
+const useDesktopFontFilePicker = computed(() => isTauriDesktopRuntime())
+const canUseEyeDropper = computed(() => typeof window !== 'undefined' && 'EyeDropper' in window)
 const isPsbTemplateDialogOpen = ref(false)
 const isPsbTemplateGenerating = ref(false)
 const psbTemplateLayerNames = ref<PsbTemplateLayerNameConfig>({
@@ -168,8 +261,8 @@ const canvasElementStyle = computed(() => ({
   height: `${estimatedCanvasHeight.value}px`,
   transform: `scale(${previewScale.value})`,
 }))
-
 let activeRenderController: AbortController | null = null
+const activeExportController = ref<AbortController | null>(null)
 let renderSequence = 0
 
 watch(
@@ -189,10 +282,12 @@ watch(isPsbTemplateDialogOpen, (isOpen) => {
 onMounted(() => {
   document.addEventListener('mousedown', handleDocumentMouseDown)
   document.addEventListener('keydown', handleDocumentKeydown)
+  void loadLocalTitleFonts()
 })
 
 onBeforeUnmount(() => {
   activeRenderController?.abort()
+  activeExportController.value?.abort()
   document.removeEventListener('mousedown', handleDocumentMouseDown)
   document.removeEventListener('keydown', handleDocumentKeydown)
 })
@@ -212,6 +307,227 @@ async function handleDecorationFileChange(event: Event) {
     await store.importModuleDecorationImage(input.files)
   } finally {
     input.value = ''
+  }
+}
+
+async function pickSettingColor(key: ColorSettingKey) {
+  if (!canUseEyeDropper.value) {
+    return
+  }
+
+  try {
+    const EyeDropper = (window as unknown as { EyeDropper: EyeDropperConstructor }).EyeDropper
+    const result = await new EyeDropper().open()
+    settings.value[key] = preserveColorAlpha(result.sRGBHex, settings.value[key] ?? settings.value.backgroundColor)
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return
+    }
+    ElMessage.error('颜色吸取失败，请重试')
+  }
+}
+
+function preserveColorAlpha(pickedColor: string, currentColor: string) {
+  const rgbaMatch = currentColor.match(
+    /^rgba?\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?(?:\s*,\s*(\d*(?:\.\d+)?))?\s*\)$/i,
+  )
+  const alpha = rgbaMatch?.[1]
+  if (!alpha || Number(alpha) >= 1) {
+    return pickedColor
+  }
+
+  const red = Number.parseInt(pickedColor.slice(1, 3), 16)
+  const green = Number.parseInt(pickedColor.slice(3, 5), 16)
+  const blue = Number.parseInt(pickedColor.slice(5, 7), 16)
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`
+}
+
+async function loadLocalTitleFonts() {
+  try {
+    localTitleFonts.value = await localTitleFontLibrary.list()
+  } catch (error) {
+    console.warn('本地字体列表读取失败', error)
+  }
+}
+
+function openFontManagerDialog() {
+  startAddFont()
+  isAddFontDialogOpen.value = true
+}
+
+function startAddFont() {
+  editingFontId.value = null
+  resetFontEditor()
+}
+
+function startEditFont(font: LocalTitleFontRecord) {
+  editingFontId.value = font.id
+  addFontName.value = font.name
+  addFontFile.value = null
+  addFontError.value = ''
+}
+
+function handleAddFontFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  addFontFile.value = input.files?.[0] ?? null
+  addFontError.value = ''
+}
+
+function selectWebAddFontFile() {
+  if (isAddingFont.value) {
+    return
+  }
+
+  if (addFontFileInput.value) {
+    addFontFileInput.value.value = ''
+    addFontFileInput.value.click()
+  }
+}
+
+async function selectAddFontFile() {
+  addFontError.value = ''
+  try {
+    isSelectingFontFile.value = true
+    const file = await selectDesktopFontFile()
+    if (file) {
+      addFontFile.value = file
+    }
+  } catch (error) {
+    addFontError.value = error instanceof Error ? error.message : '字体文件读取失败'
+  } finally {
+    isSelectingFontFile.value = false
+  }
+}
+
+function resetFontEditor() {
+  addFontName.value = ''
+  addFontFile.value = null
+  addFontError.value = ''
+}
+
+function resetFontManagerDialog() {
+  editingFontId.value = null
+  resetFontEditor()
+}
+
+function cancelAddFont() {
+  if (!isAddingFont.value && !isSelectingFontFile.value) {
+    isAddFontDialogOpen.value = false
+  }
+}
+
+async function addCustomTitleFont() {
+  if (isAddingFont.value || isSelectingFontFile.value) {
+    return
+  }
+
+  addFontError.value = ''
+  let registeredFontId: string | null = null
+
+  try {
+    const name = addFontName.value.trim()
+    if (!name) {
+      throw new Error('字体名称不能为空')
+    }
+    if (!isEditingFont.value && !addFontFile.value) {
+      throw new Error('请选择字体文件')
+    }
+
+    isAddingFont.value = true
+    if (editingFontId.value) {
+      const existing = localTitleFonts.value.find((font) => font.id === editingFontId.value)
+      if (!existing) {
+        throw new Error('字体不存在或已被删除')
+      }
+      const validated = addFontFile.value ? await validateTitleFontFile(name, addFontFile.value) : null
+      const updated = await localTitleFontLibrary.update(existing.id, {
+        name,
+        ...(validated && addFontFile.value
+          ? {
+              fileName: addFontFile.value.name,
+              format: validated.format,
+              data: validated.data,
+            }
+          : {}),
+      })
+      unregisterLocalTitleFont(existing.id)
+      try {
+        await registerLocalTitleFont(updated)
+      } catch (error) {
+        await localTitleFontLibrary.update(existing.id, {
+          name: existing.name,
+          fileName: existing.fileName,
+          format: existing.format,
+          data: existing.data,
+        })
+        await registerLocalTitleFont(existing)
+        throw error
+      }
+      localTitleFonts.value = localTitleFonts.value.map((font) => (font.id === updated.id ? updated : font))
+      if (settings.value.titleFontId === updated.id) {
+        settings.value.titleFontName = updated.name
+      }
+      startAddFont()
+      ElMessage.success(`字体「${updated.name}」编辑成功`)
+      return
+    }
+
+    const validated = await validateTitleFontFile(name, addFontFile.value!)
+    const record = await localTitleFontLibrary.create({
+      name,
+      fileName: addFontFile.value!.name,
+      format: validated.format,
+      data: validated.data,
+    })
+    await registerLocalTitleFont(record)
+    registeredFontId = record.id
+    await localTitleFontLibrary.save(record)
+    registeredFontId = null
+    localTitleFonts.value = [...localTitleFonts.value.filter((font) => font.id !== record.id), record].sort((first, second) =>
+      first.createdAt.localeCompare(second.createdAt),
+    )
+    settings.value.titleFontId = record.id
+    settings.value.titleFontName = record.name
+    startAddFont()
+    ElMessage.success(`字体「${record.name}」新增成功`)
+  } catch (error) {
+    if (registeredFontId) {
+      unregisterLocalTitleFont(registeredFontId)
+    }
+    addFontError.value = error instanceof Error ? error.message : isEditingFont.value ? '字体编辑失败' : '字体新增失败'
+  } finally {
+    isAddingFont.value = false
+  }
+}
+
+async function deleteCustomTitleFont(font: LocalTitleFontRecord) {
+  if (isAddingFont.value || isSelectingFontFile.value) {
+    return
+  }
+
+  try {
+    await ElMessageBox.confirm(`确认删除字体「${font.name}」？`, '删除字体', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+    await localTitleFontLibrary.delete(font.id)
+    unregisterLocalTitleFont(font.id)
+    localTitleFonts.value = localTitleFonts.value.filter((item) => item.id !== font.id)
+    if (settings.value.titleFontId === font.id) {
+      const fallback = BUILT_IN_TITLE_FONTS[0]
+      settings.value.titleFontId = fallback.id
+      settings.value.titleFontName = fallback.name
+    }
+    if (editingFontId.value === font.id) {
+      startAddFont()
+    }
+    ElMessage.success(`字体「${font.name}」已删除`)
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') {
+      return
+    }
+    ElMessage.error(error instanceof Error ? error.message : '字体删除失败')
   }
 }
 
@@ -522,41 +838,48 @@ async function exportLongImage() {
     return
   }
 
-  const exportCanvas = document.createElement('canvas')
-
   try {
     isExporting.value = true
-    const exportPixelRatio = resolveHighQualityExportPixelRatio(longImageLayout.value)
-    exportCanvas.width = Math.max(1, Math.ceil(longImageLayout.value.width * exportPixelRatio))
-    exportCanvas.height = Math.max(1, Math.ceil(longImageLayout.value.height * exportPixelRatio))
-
-    const initialRisk = assessCanvasExportRisk(exportCanvas)
-    if (initialRisk.level === 'blocked') {
-      store.failRender(initialRisk.message)
-      ElMessage.error(initialRisk.message)
-      return
-    }
-
-    store.updateRenderProgress(8, `正在准备 ${exportPixelRatio}× 高清导出画布`)
-    await renderLongImageToCanvas(exportCanvas, longImageLayout.value, appliedSettings.value, {
-      pixelRatio: exportPixelRatio,
-      batchSize: 10,
-      onProgress: (percent, message) => store.updateRenderProgress(Math.min(88, percent), message),
+    exportProgressDetail.value = null
+    activeExportController.value?.abort()
+    const exportController = new AbortController()
+    activeExportController.value = exportController
+    const initialPixelRatio = resolveExportPixelRatio(longImageLayout.value, appliedSettings.value)
+    const optimization = await optimizeCanvasExport({
+      format: appliedSettings.value.exportFormat,
+      layoutWidth: longImageLayout.value.width,
+      layoutHeight: longImageLayout.value.height,
+      initialPixelRatio,
+      jpegQuality: appliedSettings.value.jpegQuality,
+      targetFileSizeEnabled: appliedSettings.value.targetFileSizeEnabled,
+      targetFileSizeBytes: appliedSettings.value.targetFileSizeMb * 1024 * 1024,
+      signal: exportController.signal,
+      onProgress: (detail) => {
+        exportProgressDetail.value = detail
+        const percent = 5 + Math.round(((detail.attempt - 1) / detail.maxAttempts) * 75)
+        store.updateRenderProgress(percent, `${detail.message}，当前倍率 ${detail.pixelRatio}×`)
+      },
+      renderCandidate: async (pixelRatio, signal) => {
+        const candidateCanvas = document.createElement('canvas')
+        try {
+          await renderLongImageToCanvas(candidateCanvas, longImageLayout.value, appliedSettings.value, {
+            pixelRatio,
+            batchSize: 10,
+            signal,
+            onProgress: (percent, message) => store.updateRenderProgress(Math.min(82, percent), message),
+          })
+          return candidateCanvas
+        } catch (error) {
+          candidateCanvas.width = 1
+          candidateCanvas.height = 1
+          throw error
+        }
+      },
     })
 
-    const risk = assessCanvasExportRisk(exportCanvas)
-    if (risk.level === 'blocked') {
-      store.failRender(risk.message)
-      ElMessage.error(risk.message)
-      return
-    }
-
-    if (risk.level === 'warning') {
-      ElMessage.warning(risk.message)
-    }
-
-    store.updateRenderProgress(92, `正在生成 ${appliedSettings.value.exportFormat.toUpperCase()} 文件`)
-    const result = await exportCanvasToFile(exportCanvas, {
+    activeExportController.value = null
+    store.updateRenderProgress(92, `正在保存最终 ${appliedSettings.value.exportFormat.toUpperCase()} 文件`)
+    const result = await saveExportBlob(optimization.blob, {
       format: appliedSettings.value.exportFormat,
       fileName: appliedSettings.value.exportFileName,
     })
@@ -565,18 +888,34 @@ async function exportLongImage() {
       return
     }
 
-    const fileSize = (result.size / 1024 / 1024).toFixed(2)
-    store.completeRender(`导出完成：${result.fileName}（${fileSize} MB）`)
+    store.completeRender('导出完成')
+    if (optimization.targetBytes !== null && !optimization.withinTolerance) {
+      ElMessage.warning('未进入目标体积容差，已导出当前最佳结果')
+    }
     ElMessage.success(`已导出 ${result.fileName}`)
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      store.completeRender('已取消导出')
+      return
+    }
     const message = error instanceof Error ? error.message : '长图导出失败'
     store.failRender(message)
     ElMessage.error(message)
   } finally {
-    exportCanvas.width = 1
-    exportCanvas.height = 1
+    activeExportController.value = null
     isExporting.value = false
+    exportProgressDetail.value = null
   }
+}
+
+function cancelExport() {
+  if (!activeExportController.value) {
+    return
+  }
+
+  store.updateRenderProgress(progress.value.percent, '正在取消导出')
+  activeExportController.value.abort()
+  activeExportController.value = null
 }
 
 async function exportConfigFile() {
@@ -761,7 +1100,17 @@ async function exportConfigFile() {
             </div>
             <el-form label-position="top" class="settings-form">
               <el-form-item label="页面背景色">
-                <el-color-picker v-model="settings.backgroundColor" show-alpha />
+                <div class="color-picker-field">
+                  <el-color-picker v-model="settings.backgroundColor" show-alpha />
+                  <el-button
+                    v-if="canUseEyeDropper"
+                    plain
+                    aria-label="吸取页面背景色"
+                    @click="pickSettingColor('backgroundColor')"
+                  >
+                    吸取颜色
+                  </el-button>
+                </div>
               </el-form-item>
               <div class="form-grid">
                 <el-form-item label="页面左边距">
@@ -797,14 +1146,34 @@ async function exportConfigFile() {
                 </el-form-item>
               </div>
               <el-form-item label="模块背景色">
-                <el-color-picker v-model="settings.moduleBackgroundColor" show-alpha />
+                <div class="color-picker-field">
+                  <el-color-picker v-model="settings.moduleBackgroundColor" show-alpha />
+                  <el-button
+                    v-if="canUseEyeDropper"
+                    plain
+                    aria-label="吸取模块背景色"
+                    @click="pickSettingColor('moduleBackgroundColor')"
+                  >
+                    吸取颜色
+                  </el-button>
+                </div>
               </el-form-item>
               <el-form-item label="模块边框">
                 <el-switch v-model="settings.moduleBorderEnabled" active-text="开启" inactive-text="关闭" />
               </el-form-item>
               <div v-if="settings.moduleBorderEnabled" class="form-grid">
                 <el-form-item label="边框颜色">
-                  <el-color-picker v-model="settings.moduleBorderColor" show-alpha />
+                  <div class="color-picker-field">
+                    <el-color-picker v-model="settings.moduleBorderColor" show-alpha />
+                    <el-button
+                      v-if="canUseEyeDropper"
+                      plain
+                      aria-label="吸取模块边框颜色"
+                      @click="pickSettingColor('moduleBorderColor')"
+                    >
+                      吸取颜色
+                    </el-button>
+                  </div>
                 </el-form-item>
                 <el-form-item label="边框宽度">
                   <el-input-number
@@ -816,7 +1185,7 @@ async function exportConfigFile() {
                   />
                 </el-form-item>
                 <el-form-item label="边框样式">
-                  <el-select v-model="settings.moduleBorderStyle">
+                  <el-select v-model="settings.moduleBorderStyle" filterable>
                     <el-option
                       v-for="option in moduleBorderStyleOptions"
                       :key="option.value"
@@ -854,6 +1223,33 @@ async function exportConfigFile() {
                   <el-input-number v-model="settings.footerPadding.left" :min="0" :step="4" controls-position="right" />
                 </el-form-item>
               </div>
+              <el-form-item label="尾图区域背景色">
+                <div class="color-picker-field">
+                  <el-color-picker v-model="settings.footerBackgroundColor" show-alpha />
+                  <el-button
+                    v-if="canUseEyeDropper"
+                    plain
+                    aria-label="吸取尾图区域背景色"
+                    @click="pickSettingColor('footerBackgroundColor')"
+                  >
+                    吸取颜色
+                  </el-button>
+                  <el-button plain :disabled="settings.footerBackgroundColor === null" @click="settings.footerBackgroundColor = null">
+                    跟随页面背景
+                  </el-button>
+                </div>
+                <small class="font-field-note">未设置时使用页面背景色，用于尾图四周边距和尾图上方过渡。</small>
+              </el-form-item>
+              <el-form-item label="尾图缩放比例">
+                <el-slider
+                  v-model="settings.footerImageScale"
+                  :min="0.1"
+                  :max="3"
+                  :step="0.05"
+                  show-input
+                  :format-tooltip="(val: number) => `${Math.round(val * 100)}%`"
+                />
+              </el-form-item>
               <div class="decoration-field">
                 <label class="decoration-upload" :class="{ 'is-ready': moduleDecorationImage }">
                   <input class="sr-only" type="file" accept="image/*" @change="handleDecorationFileChange" />
@@ -894,18 +1290,96 @@ async function exportConfigFile() {
                 </el-form-item>
               </div>
               <el-form-item label="标题字体">
-                <el-select v-model="settings.titleFontFamily">
-                  <el-option v-for="fontFamily in titleFontOptions" :key="fontFamily" :label="fontFamily" :value="fontFamily" />
-                </el-select>
+                <div class="title-font-field">
+                  <el-select v-model="selectedTitleFontId" filterable>
+                    <el-option
+                      v-for="font in titleFontOptions"
+                      :key="font.id"
+                      :label="font.source === 'local' ? `${font.name}（自定义）` : font.name"
+                      :value="font.id"
+                    />
+                  </el-select>
+                  <el-button :icon="Setting" @click="openFontManagerDialog">管理字体</el-button>
+                </div>
+                <small v-if="!canImportCustomFonts" class="font-field-note">
+                  当前环境不支持 FontFace API，无法导入自定义字体。
+                </small>
+                <small v-else-if="unavailableLocalTitleFontCount > 0" class="font-field-note">
+                  {{ unavailableLocalTitleFontCount }} 个本地字体加载失败，已从选择器中隐藏。
+                </small>
               </el-form-item>
               <div class="form-grid">
                 <el-form-item label="标题颜色">
-                  <el-color-picker v-model="settings.titleColor" show-alpha />
+                  <div class="color-picker-field">
+                    <el-color-picker v-model="settings.titleColor" show-alpha />
+                    <el-button
+                      v-if="canUseEyeDropper"
+                      plain
+                      aria-label="吸取标题颜色"
+                      @click="pickSettingColor('titleColor')"
+                    >
+                      吸取颜色
+                    </el-button>
+                  </div>
                 </el-form-item>
                 <el-form-item label="标题背景色">
-                  <el-color-picker v-model="settings.titleBackgroundColor" show-alpha />
+                  <div class="color-picker-field">
+                    <el-color-picker v-model="settings.titleBackgroundColor" show-alpha />
+                    <el-button
+                      v-if="canUseEyeDropper"
+                      plain
+                      aria-label="吸取标题背景色"
+                      @click="pickSettingColor('titleBackgroundColor')"
+                    >
+                      吸取颜色
+                    </el-button>
+                  </div>
                 </el-form-item>
               </div>
+            </el-form>
+          </section>
+
+          <section class="section-block">
+            <div class="section-title">
+              <el-icon><MagicStick /></el-icon>
+              <h2>头尾过渡</h2>
+            </div>
+            <el-form label-position="top" class="settings-form">
+              <div class="transition-setting">
+                <div class="transition-setting__header">
+                  <span>头图底部自然衔接</span>
+                  <el-switch v-model="settings.headerTransitionEnabled" />
+                </div>
+                <div v-if="settings.headerTransitionEnabled" class="form-grid">
+                  <el-form-item label="底部处理目标高度（px）">
+                    <el-input-number
+                      v-model="settings.headerTransitionHeight"
+                      :min="8"
+                      :max="20"
+                      :step="2"
+                      controls-position="right"
+                    />
+                  </el-form-item>
+                </div>
+              </div>
+              <div class="transition-setting">
+                <div class="transition-setting__header">
+                  <span>尾图上方过渡</span>
+                  <el-switch v-model="settings.footerTransitionEnabled" />
+                </div>
+                <div v-if="settings.footerTransitionEnabled" class="form-grid">
+                  <el-form-item label="过渡高度（px）">
+                    <el-input-number
+                      v-model="settings.footerTransitionHeight"
+                      :min="10"
+                      :max="100"
+                      :step="8"
+                      controls-position="right"
+                    />
+                  </el-form-item>
+                </div>
+              </div>
+              <small class="font-field-note">导入头图后默认开启；在目标高度内保留底部纹理并逐步融合至页面背景色，消除头图与主体之间的硬边。</small>
             </el-form>
           </section>
 
@@ -984,6 +1458,100 @@ async function exportConfigFile() {
               <el-form-item label="导出格式">
                 <el-segmented v-model="settings.exportFormat" :options="['png', 'jpg']" />
               </el-form-item>
+              <el-form-item label="导出清晰度">
+                <el-select v-model="settings.exportScaleMode" filterable>
+                  <el-option
+                    v-for="option in exportScaleModeOptions"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
+                <div class="export-scale-help-list" aria-label="导出清晰度选项说明">
+                  <div v-for="option in exportScaleModeOptions" :key="option.value" class="export-scale-help-item">
+                    <span>{{ option.label }}</span>
+                    <span
+                      class="export-scale-help-trigger"
+                      @mouseenter="activeExportScaleHelp = option.value"
+                      @mouseleave="activeExportScaleHelp = null"
+                    >
+                      <button
+                        class="export-help"
+                        type="button"
+                        :aria-label="`${option.label}说明`"
+                        :aria-describedby="`export-scale-help-${option.value}`"
+                        @focus="activeExportScaleHelp = option.value"
+                        @blur="activeExportScaleHelp = null"
+                      >
+                        ?
+                      </button>
+                      <span
+                        v-show="activeExportScaleHelp === option.value"
+                        :id="`export-scale-help-${option.value}`"
+                        class="export-help__tooltip export-scale-help-tooltip"
+                        role="tooltip"
+                      >
+                        {{ option.description }}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              </el-form-item>
+              <el-form-item v-if="settings.exportScaleMode === 'custom'" label="自定义导出倍率">
+                <el-input-number
+                  v-model="settings.exportPixelRatio"
+                  :min="0.5"
+                  :max="4"
+                  :step="0.1"
+                  controls-position="right"
+                />
+              </el-form-item>
+              <el-form-item v-if="settings.exportFormat === 'jpg'" label="JPG 质量">
+                <el-input-number
+                  v-model="settings.jpegQuality"
+                  :min="0.6"
+                  :max="1"
+                  :step="0.01"
+                  :precision="2"
+                  controls-position="right"
+                />
+              </el-form-item>
+              <el-alert
+                v-else
+                class="export-format-alert"
+                type="info"
+                :closable="false"
+                title="PNG 体积主要由像素尺寸决定，目标体积模式会通过降低导出倍率进行逼近。"
+              />
+              <div class="export-target-toggle">
+                <span>目标文件体积</span>
+                <el-switch v-model="settings.targetFileSizeEnabled" />
+              </div>
+              <el-form-item v-if="settings.targetFileSizeEnabled">
+                <template #label>
+                  <span class="export-target-label">
+                    目标文件体积（MB）
+                    <button
+                      class="export-help"
+                      type="button"
+                      aria-label="目标文件体积说明"
+                      aria-describedby="target-file-size-help"
+                    >
+                      ?
+                    </button>
+                    <span id="target-file-size-help" class="export-help__tooltip" role="tooltip">
+                      {{ targetFileSizeHelp }}
+                    </span>
+                  </span>
+                </template>
+                <el-input-number
+                  v-model="settings.targetFileSizeMb"
+                  :min="1"
+                  :max="200"
+                  :step="1"
+                  controls-position="right"
+                />
+              </el-form-item>
               <el-form-item label="导出文件名">
                 <el-input v-model="settings.exportFileName" placeholder="activity-long-image" />
               </el-form-item>
@@ -993,6 +1561,16 @@ async function exportConfigFile() {
               <el-button class="wide-action" :icon="Download" :loading="isConfigExporting" @click="exportConfigFile">
                 导出配置文件
               </el-button>
+              <section v-if="isExporting && exportProgressDetail" class="export-progress-detail" aria-live="polite">
+                <strong>{{ exportProgressDetail.message }}</strong>
+                <span>
+                  第 {{ exportProgressDetail.attempt }} / {{ exportProgressDetail.maxAttempts }} 次 ·
+                  {{ exportProgressDetail.pixelRatio }}×
+                  <template v-if="exportProgressDetail.jpegQuality !== null">
+                    · JPG 质量 {{ exportProgressDetail.jpegQuality }}
+                  </template>
+                </span>
+              </section>
             </el-form>
           </section>
         </el-scrollbar>
@@ -1012,7 +1590,10 @@ async function exportConfigFile() {
             <el-tag v-if="hasPendingSettings" type="warning" effect="light">有未应用配置</el-tag>
             <el-button :icon="Refresh" @click="store.resetSettings()">重置</el-button>
             <el-button type="primary" :icon="Setting" @click="applySettings">应用配置</el-button>
-            <el-button type="success" :icon="Download" :loading="isExporting" @click="exportLongImage">
+            <el-button v-if="isExporting && activeExportController" type="danger" plain @click="cancelExport">
+              取消导出
+            </el-button>
+            <el-button v-else type="success" :icon="Download" :loading="isExporting" @click="exportLongImage">
               导出 {{ appliedFormatLabel }}
             </el-button>
           </div>
@@ -1041,6 +1622,116 @@ async function exportConfigFile() {
         </footer>
       </section>
     </main>
+
+    <el-dialog
+      v-model="isAddFontDialogOpen"
+      class="add-font-dialog"
+      title="管理字体"
+      width="680px"
+      :close-on-click-modal="!isAddingFont && !isSelectingFontFile"
+      :close-on-press-escape="!isAddingFont && !isSelectingFontFile"
+      :show-close="!isAddingFont && !isSelectingFontFile"
+      @closed="resetFontManagerDialog"
+    >
+      <section class="font-manager-list">
+        <div class="font-manager-list__header">
+          <strong>已导入字体</strong>
+          <el-button
+            :icon="Plus"
+            :disabled="!canImportCustomFonts || isAddingFont || isSelectingFontFile"
+            @click="startAddFont"
+          >
+            新增字体
+          </el-button>
+        </div>
+        <el-empty v-if="localTitleFonts.length === 0" description="暂无自定义字体" :image-size="56" />
+        <div v-else class="font-manager-list__items">
+          <div v-for="font in localTitleFonts" :key="font.id" class="font-manager-item">
+            <div>
+              <strong>{{ font.name }}</strong>
+              <small>{{ font.fileName }} · {{ font.format.toUpperCase() }}</small>
+            </div>
+            <div class="font-manager-item__actions">
+              <el-button
+                :disabled="!canImportCustomFonts || isAddingFont || isSelectingFontFile"
+                @click="startEditFont(font)"
+              >
+                编辑
+              </el-button>
+              <el-button
+                type="danger"
+                plain
+                :disabled="isAddingFont || isSelectingFontFile"
+                @click="deleteCustomTitleFont(font)"
+              >
+                删除
+              </el-button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <el-divider />
+      <h3 class="font-manager-editor-title">{{ isEditingFont ? '编辑字体' : '新增字体' }}</h3>
+      <el-form label-position="top" @submit.prevent="addCustomTitleFont">
+        <el-form-item label="字体名称" required>
+          <el-input
+            v-model="addFontName"
+            placeholder="请输入不可重复的字体名称"
+            :disabled="!canImportCustomFonts || isAddingFont"
+          />
+        </el-form-item>
+        <el-form-item :label="isEditingFont ? '字体文件（可选）' : '字体文件'" :required="!isEditingFont">
+          <div v-if="useDesktopFontFilePicker" class="font-file-picker">
+            <el-button
+              :icon="FolderOpened"
+              :loading="isSelectingFontFile"
+              :disabled="!canImportCustomFonts || isAddingFont"
+              @click="selectAddFontFile"
+            >
+              选择字体文件
+            </el-button>
+            <span>{{ fontEditorFileName }}</span>
+          </div>
+          <div v-else class="font-file-picker">
+            <input
+              ref="addFontFileInput"
+              class="sr-only"
+              type="file"
+              accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+              :disabled="!canImportCustomFonts || isAddingFont"
+              @change="handleAddFontFileChange"
+            />
+            <el-button
+              :icon="FolderOpened"
+              :disabled="!canImportCustomFonts || isAddingFont"
+              @click="selectWebAddFontFile"
+            >
+              选择字体文件
+            </el-button>
+            <span>{{ fontEditorFileName }}</span>
+          </div>
+          <small class="font-field-note">
+            {{ isEditingFont ? '不重新选择文件时仅修改字体名称。' : '' }}
+            支持 ttf、otf、woff、woff2 格式，单个文件最大 32 MiB
+          </small>
+        </el-form-item>
+        <el-alert v-if="addFontError" class="add-font-dialog__error" type="error" :closable="false" :title="addFontError" />
+      </el-form>
+      <template #footer>
+        <div class="add-font-dialog__footer">
+          <el-button :disabled="isAddingFont || isSelectingFontFile" @click="cancelAddFont">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="isAddingFont"
+            :disabled="!canImportCustomFonts || isAddingFont || isSelectingFontFile"
+            @click="addCustomTitleFont"
+          >
+            {{ isEditingFont ? '保存编辑' : '确认新增' }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <el-dialog
       v-model="isPsbTemplateDialogOpen"

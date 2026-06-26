@@ -1,28 +1,38 @@
 import type {
   EdgeSpacing,
+  ExportScaleMode,
   ModuleBorderStyle,
   ModuleItem,
   RowCropRatioRule,
   WorkspaceSettings,
 } from '../types/workspace'
-import { BUILT_IN_TITLE_FONT_FAMILIES } from '../types/workspace'
+import { BUILT_IN_TITLE_FONTS } from '../types/workspace'
 
 type LegacyRowCropRatios = WorkspaceSettings['rowCropRatios'] | Record<string, unknown> | string | null | undefined
 export type ImportedWorkspaceSettings = Partial<
-  Omit<WorkspaceSettings, 'footerPadding' | 'moduleBorderStyle' | 'modulePadding' | 'padding' | 'rowCropRatios' | 'titleFontFamily'>
+  Omit<
+    WorkspaceSettings,
+    'footerPadding' | 'moduleBorderStyle' | 'modulePadding' | 'padding' | 'rowCropRatios' | 'titleFontId' | 'titleFontName'
+  >
 > & {
   footerPadding?: Partial<EdgeSpacing> | null
   moduleBorderStyle?: unknown
   modulePadding?: Partial<EdgeSpacing> | null
   padding?: Partial<EdgeSpacing> | null
   titleFontFamily?: unknown
+  titleFontId?: unknown
+  titleFontName?: unknown
   rowCropRatios?: LegacyRowCropRatios
 }
 
-export const DEFAULT_TITLE_FONT_FAMILY = BUILT_IN_TITLE_FONT_FAMILIES[0]
-export const DEFAULT_JPEG_QUALITY = 1
+export const DEFAULT_TITLE_FONT = BUILT_IN_TITLE_FONTS[0]
+export const DEFAULT_TITLE_FONT_ID = DEFAULT_TITLE_FONT.id
+export const DEFAULT_TITLE_FONT_NAME = DEFAULT_TITLE_FONT.name
+export const DEFAULT_JPEG_QUALITY = 0.92
 
 const MODULE_BORDER_STYLES: ModuleBorderStyle[] = ['solid', 'dashed', 'dotted', 'none']
+const EXPORT_SCALE_MODES: ExportScaleMode[] = ['auto', 'original', 'compressed', 'custom']
+const CUSTOM_TITLE_FONT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export const createDefaultSettings = (): WorkspaceSettings => ({
   backgroundColor: '#f5f7fb',
@@ -40,6 +50,7 @@ export const createDefaultSettings = (): WorkspaceSettings => ({
     bottom: 0,
     left: 0,
   },
+  footerBackgroundColor: null,
   moduleGap: 32,
   modulePadding: {
     top: 16,
@@ -55,7 +66,8 @@ export const createDefaultSettings = (): WorkspaceSettings => ({
   moduleBorderStyle: 'solid',
   moduleHeaderDecorationFit: 'contain',
   titleColor: '#20242a',
-  titleFontFamily: DEFAULT_TITLE_FONT_FAMILY,
+  titleFontId: DEFAULT_TITLE_FONT_ID,
+  titleFontName: DEFAULT_TITLE_FONT_NAME,
   titleFontSize: 28,
   titleHeight: 64,
   titleBackgroundColor: '#e7f1ff',
@@ -68,7 +80,16 @@ export const createDefaultSettings = (): WorkspaceSettings => ({
   exportFormat: 'png',
   exportFileName: 'activity-long-image',
   configExportFileName: 'long-image-config',
+  exportScaleMode: 'auto',
+  exportPixelRatio: 1,
   jpegQuality: DEFAULT_JPEG_QUALITY,
+  targetFileSizeEnabled: false,
+  targetFileSizeMb: 20,
+  headerTransitionEnabled: true,
+  headerTransitionHeight: 20,
+  footerTransitionEnabled: false,
+  footerTransitionHeight: 20,
+  footerImageScale: 1,
 })
 
 export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings => ({
@@ -77,6 +98,7 @@ export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings =>
   headerModuleGap: settings.headerModuleGap,
   moduleFooterGap: settings.moduleFooterGap,
   footerPadding: cloneSpacing(settings.footerPadding),
+  footerBackgroundColor: settings.footerBackgroundColor,
   moduleGap: settings.moduleGap,
   modulePadding: cloneSpacing(settings.modulePadding),
   moduleRadius: settings.moduleRadius,
@@ -87,7 +109,8 @@ export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings =>
   moduleBorderStyle: settings.moduleBorderStyle,
   moduleHeaderDecorationFit: settings.moduleHeaderDecorationFit,
   titleColor: settings.titleColor,
-  titleFontFamily: settings.titleFontFamily,
+  titleFontId: settings.titleFontId,
+  titleFontName: settings.titleFontName,
   titleFontSize: settings.titleFontSize,
   titleHeight: settings.titleHeight,
   titleBackgroundColor: settings.titleBackgroundColor,
@@ -100,7 +123,16 @@ export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings =>
   exportFormat: settings.exportFormat,
   exportFileName: settings.exportFileName,
   configExportFileName: settings.configExportFileName,
+  exportScaleMode: settings.exportScaleMode,
+  exportPixelRatio: settings.exportPixelRatio,
   jpegQuality: settings.jpegQuality,
+  targetFileSizeEnabled: settings.targetFileSizeEnabled,
+  targetFileSizeMb: settings.targetFileSizeMb,
+  headerTransitionEnabled: settings.headerTransitionEnabled,
+  headerTransitionHeight: settings.headerTransitionHeight,
+  footerTransitionEnabled: settings.footerTransitionEnabled,
+  footerTransitionHeight: settings.footerTransitionHeight,
+  footerImageScale: settings.footerImageScale,
 })
 
 export const cloneModules = (modules: ModuleItem[]): ModuleItem[] =>
@@ -116,6 +148,7 @@ export function areSettingsEqual(first: WorkspaceSettings, second: WorkspaceSett
     first.headerModuleGap === second.headerModuleGap &&
     first.moduleFooterGap === second.moduleFooterGap &&
     areSpacingsEqual(first.footerPadding, second.footerPadding) &&
+    first.footerBackgroundColor === second.footerBackgroundColor &&
     first.moduleGap === second.moduleGap &&
     areSpacingsEqual(first.modulePadding, second.modulePadding) &&
     first.moduleRadius === second.moduleRadius &&
@@ -126,7 +159,8 @@ export function areSettingsEqual(first: WorkspaceSettings, second: WorkspaceSett
     first.moduleBorderStyle === second.moduleBorderStyle &&
     first.moduleHeaderDecorationFit === second.moduleHeaderDecorationFit &&
     first.titleColor === second.titleColor &&
-    first.titleFontFamily === second.titleFontFamily &&
+    first.titleFontId === second.titleFontId &&
+    first.titleFontName === second.titleFontName &&
     first.titleFontSize === second.titleFontSize &&
     first.titleHeight === second.titleHeight &&
     first.titleBackgroundColor === second.titleBackgroundColor &&
@@ -139,7 +173,16 @@ export function areSettingsEqual(first: WorkspaceSettings, second: WorkspaceSett
     first.exportFormat === second.exportFormat &&
     first.exportFileName === second.exportFileName &&
     first.configExportFileName === second.configExportFileName &&
-    first.jpegQuality === second.jpegQuality
+    first.exportScaleMode === second.exportScaleMode &&
+    first.exportPixelRatio === second.exportPixelRatio &&
+    first.jpegQuality === second.jpegQuality &&
+    first.targetFileSizeEnabled === second.targetFileSizeEnabled &&
+    first.targetFileSizeMb === second.targetFileSizeMb &&
+    first.headerTransitionEnabled === second.headerTransitionEnabled &&
+    first.headerTransitionHeight === second.headerTransitionHeight &&
+    first.footerTransitionEnabled === second.footerTransitionEnabled &&
+    first.footerTransitionHeight === second.footerTransitionHeight &&
+    first.footerImageScale === second.footerImageScale
   )
 }
 
@@ -150,6 +193,7 @@ export function areRenderSettingsEqual(first: WorkspaceSettings, second: Workspa
     first.headerModuleGap === second.headerModuleGap &&
     first.moduleFooterGap === second.moduleFooterGap &&
     areSpacingsEqual(first.footerPadding, second.footerPadding) &&
+    first.footerBackgroundColor === second.footerBackgroundColor &&
     first.moduleGap === second.moduleGap &&
     areSpacingsEqual(first.modulePadding, second.modulePadding) &&
     first.moduleRadius === second.moduleRadius &&
@@ -160,7 +204,7 @@ export function areRenderSettingsEqual(first: WorkspaceSettings, second: Workspa
     first.moduleBorderStyle === second.moduleBorderStyle &&
     first.moduleHeaderDecorationFit === second.moduleHeaderDecorationFit &&
     first.titleColor === second.titleColor &&
-    first.titleFontFamily === second.titleFontFamily &&
+    first.titleFontId === second.titleFontId &&
     first.titleFontSize === second.titleFontSize &&
     first.titleHeight === second.titleHeight &&
     first.titleBackgroundColor === second.titleBackgroundColor &&
@@ -169,7 +213,12 @@ export function areRenderSettingsEqual(first: WorkspaceSettings, second: Workspa
     first.imageWidth === second.imageWidth &&
     first.imageGap === second.imageGap &&
     first.imageRadius === second.imageRadius &&
-    areRowCropRatiosEqual(first.rowCropRatios, second.rowCropRatios)
+    areRowCropRatiosEqual(first.rowCropRatios, second.rowCropRatios) &&
+    first.headerTransitionEnabled === second.headerTransitionEnabled &&
+    first.headerTransitionHeight === second.headerTransitionHeight &&
+    first.footerTransitionEnabled === second.footerTransitionEnabled &&
+    first.footerTransitionHeight === second.footerTransitionHeight &&
+    first.footerImageScale === second.footerImageScale
   )
 }
 
@@ -191,6 +240,7 @@ export function areModuleDraftsEqual(firstModules: ModuleItem[], secondModules: 
 
 export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSettings) {
   const defaults = createDefaultSettings()
+  const titleFontReference = normalizeTitleFontReference(importedSettings)
 
   return cloneSettings({
     backgroundColor: stringOrDefault(importedSettings.backgroundColor, defaults.backgroundColor),
@@ -198,6 +248,7 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     headerModuleGap: nonNegativeNumberOrDefault(importedSettings.headerModuleGap, defaults.headerModuleGap),
     moduleFooterGap: nonNegativeNumberOrDefault(importedSettings.moduleFooterGap, defaults.moduleFooterGap),
     footerPadding: normalizeSpacing(importedSettings.footerPadding, defaults.footerPadding),
+    footerBackgroundColor: optionalString(importedSettings.footerBackgroundColor),
     moduleGap: nonNegativeNumberOrDefault(importedSettings.moduleGap, defaults.moduleGap),
     modulePadding: normalizeSpacing(importedSettings.modulePadding, defaults.modulePadding),
     moduleRadius: nonNegativeNumberOrDefault(importedSettings.moduleRadius, defaults.moduleRadius),
@@ -208,7 +259,7 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     moduleBorderStyle: normalizeModuleBorderStyle(importedSettings.moduleBorderStyle, defaults.moduleBorderStyle),
     moduleHeaderDecorationFit: 'contain',
     titleColor: stringOrDefault(importedSettings.titleColor, defaults.titleColor),
-    titleFontFamily: normalizeTitleFontFamily(importedSettings.titleFontFamily, defaults.titleFontFamily),
+    ...titleFontReference,
     titleFontSize: nonNegativeNumberOrDefault(importedSettings.titleFontSize, defaults.titleFontSize),
     titleHeight: nonNegativeNumberOrDefault(importedSettings.titleHeight, defaults.titleHeight),
     titleBackgroundColor: stringOrDefault(importedSettings.titleBackgroundColor, defaults.titleBackgroundColor),
@@ -221,8 +272,26 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     exportFormat: importedSettings.exportFormat === 'jpg' ? 'jpg' : 'png',
     exportFileName: stringOrDefault(importedSettings.exportFileName, defaults.exportFileName),
     configExportFileName: stringOrDefault(importedSettings.configExportFileName, defaults.configExportFileName),
-    jpegQuality: DEFAULT_JPEG_QUALITY,
+    exportScaleMode: normalizeExportScaleMode(importedSettings.exportScaleMode, defaults.exportScaleMode),
+    exportPixelRatio: numberInRangeOrDefault(importedSettings.exportPixelRatio, 0.5, 4, defaults.exportPixelRatio),
+    jpegQuality: numberInRangeOrDefault(importedSettings.jpegQuality, 0.6, 1, defaults.jpegQuality),
+    targetFileSizeEnabled: importedSettings.targetFileSizeEnabled === true,
+    targetFileSizeMb: numberInRangeOrDefault(importedSettings.targetFileSizeMb, 1, 200, defaults.targetFileSizeMb),
+    headerTransitionEnabled: importedSettings.headerTransitionEnabled === true,
+    headerTransitionHeight: numberInRangeOrDefault(importedSettings.headerTransitionHeight, 8, 20, defaults.headerTransitionHeight),
+    footerTransitionEnabled: importedSettings.footerTransitionEnabled === true,
+    footerTransitionHeight: numberInRangeOrDefault(importedSettings.footerTransitionHeight, 10, 100, defaults.footerTransitionHeight),
+    footerImageScale: numberInRangeOrDefault(importedSettings.footerImageScale, 0.1, 10, defaults.footerImageScale),
   })
+}
+
+export function getBuiltInTitleFontById(id: string) {
+  return BUILT_IN_TITLE_FONTS.find((font) => font.id === id)
+}
+
+export function getBuiltInTitleFontByName(name: string) {
+  const normalizedName = normalizeFontName(name)
+  return BUILT_IN_TITLE_FONTS.find((font) => normalizeFontName(font.name) === normalizedName)
 }
 
 function cloneSpacing(spacing: EdgeSpacing): EdgeSpacing {
@@ -267,17 +336,44 @@ function normalizePagePadding(spacing: Partial<EdgeSpacing> | null | undefined, 
   }
 }
 
-function normalizeTitleFontFamily(value: unknown, defaultValue: WorkspaceSettings['titleFontFamily']) {
-  return typeof value === 'string' && isBuiltInTitleFontFamily(value) ? value : defaultValue
-}
+function normalizeTitleFontReference(importedSettings: ImportedWorkspaceSettings) {
+  const titleFontId = trimmedString(importedSettings.titleFontId)
+  const builtInFont = titleFontId ? getBuiltInTitleFontById(titleFontId) : undefined
+  if (builtInFont) {
+    return {
+      titleFontId: builtInFont.id,
+      titleFontName: builtInFont.name,
+    }
+  }
 
-function isBuiltInTitleFontFamily(value: string): value is WorkspaceSettings['titleFontFamily'] {
-  return BUILT_IN_TITLE_FONT_FAMILIES.includes(value as WorkspaceSettings['titleFontFamily'])
+  const titleFontName = trimmedString(importedSettings.titleFontName)
+  if (titleFontId && titleFontName && CUSTOM_TITLE_FONT_ID_PATTERN.test(titleFontId)) {
+    return {
+      titleFontId,
+      titleFontName,
+    }
+  }
+
+  const legacyBuiltInFont =
+    typeof importedSettings.titleFontFamily === 'string'
+      ? getBuiltInTitleFontByName(importedSettings.titleFontFamily)
+      : undefined
+  const fallbackFont = legacyBuiltInFont ?? DEFAULT_TITLE_FONT
+  return {
+    titleFontId: fallbackFont.id,
+    titleFontName: fallbackFont.name,
+  }
 }
 
 function normalizeModuleBorderStyle(value: unknown, defaultValue: ModuleBorderStyle) {
   return typeof value === 'string' && MODULE_BORDER_STYLES.includes(value as ModuleBorderStyle)
     ? (value as ModuleBorderStyle)
+    : defaultValue
+}
+
+function normalizeExportScaleMode(value: unknown, defaultValue: ExportScaleMode) {
+  return typeof value === 'string' && EXPORT_SCALE_MODES.includes(value as ExportScaleMode)
+    ? (value as ExportScaleMode)
     : defaultValue
 }
 
@@ -340,6 +436,23 @@ function stringOrDefault(value: unknown, defaultValue: string) {
   return typeof value === 'string' && value.trim() ? value : defaultValue
 }
 
+function optionalString(value: unknown) {
+  const normalized = typeof value === 'string' ? value.trim() : ''
+  return normalized || null
+}
+
 function nonNegativeNumberOrDefault(value: unknown, defaultValue: number) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : defaultValue
+}
+
+function numberInRangeOrDefault(value: unknown, minimum: number, maximum: number, defaultValue: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum ? value : defaultValue
+}
+
+function trimmedString(value: unknown) {
+  return typeof value === 'string' && value.trim() ? value.trim() : ''
+}
+
+function normalizeFontName(value: string) {
+  return value.trim().toLocaleLowerCase('en-US')
 }

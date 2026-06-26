@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { cloneSettings, createDefaultSettings, normalizeImportedSettings } from '../../src/utils/settings'
+import {
+  areRenderSettingsEqual,
+  areSettingsEqual,
+  cloneSettings,
+  createDefaultSettings,
+  DEFAULT_TITLE_FONT_ID,
+  DEFAULT_TITLE_FONT_NAME,
+  normalizeImportedSettings,
+} from '../../src/utils/settings'
+import { BUILT_IN_TITLE_FONTS } from '../../src/types/workspace'
 
 describe('settings normalization', () => {
   it('clones nested settings without sharing mutable references', () => {
@@ -19,30 +28,43 @@ describe('settings normalization', () => {
       backgroundColor: '',
       padding: { top: 20, left: 12, right: -1 },
       footerPadding: { top: 4, right: 5 },
+      footerBackgroundColor: '',
       columns: 2.9,
       imageWidth: -100,
       moduleBorderEnabled: true,
       moduleBorderStyle: 'double',
-      titleFontFamily: 'Papyrus',
+      titleFontId: 'bad-id',
+      titleFontName: 'Papyrus',
       rowCropRatios: '1:0.75\n2=3\n3:9\nabc',
       exportFormat: 'jpg',
       jpegQuality: 0.2,
+      exportPixelRatio: 9,
+      targetFileSizeMb: 0,
+      headerTransitionHeight: 300,
+      headerTransitionBlur: 16,
     })
 
     expect(normalized.backgroundColor).toBe('#f5f7fb')
     expect(normalized.padding).toEqual({ top: 0, right: 24, bottom: 0, left: 12 })
     expect(normalized.footerPadding).toEqual({ top: 4, right: 5, bottom: 0, left: 0 })
+    expect(normalized.footerBackgroundColor).toBeNull()
+    expect(normalizeImportedSettings({ footerBackgroundColor: '  #123456  ' }).footerBackgroundColor).toBe('#123456')
     expect(normalized.columns).toBe(2)
     expect(normalized.imageWidth).toBe(320)
     expect(normalized.moduleBorderEnabled).toBe(true)
     expect(normalized.moduleBorderStyle).toBe('solid')
-    expect(normalized.titleFontFamily).toBe('Microsoft YaHei')
+    expect(normalized.titleFontId).toBe(DEFAULT_TITLE_FONT_ID)
+    expect(normalized.titleFontName).toBe(DEFAULT_TITLE_FONT_NAME)
     expect(normalized.rowCropRatios).toEqual([
       { row: 1, ratio: 0.75 },
       { row: 2, ratio: 3 },
     ])
     expect(normalized.exportFormat).toBe('jpg')
-    expect(normalized.jpegQuality).toBe(1)
+    expect(normalized.jpegQuality).toBe(0.92)
+    expect(normalized.exportPixelRatio).toBe(1)
+    expect(normalized.targetFileSizeMb).toBe(20)
+    expect(normalized.headerTransitionHeight).toBe(20)
+    expect(normalized.headerTransitionBlur).toBe(16)
   })
 
   it('converts object and array row crop formats with last duplicate taking precedence', () => {
@@ -67,5 +89,105 @@ describe('settings normalization', () => {
         ],
       }).rowCropRatios,
     ).toEqual([{ row: 1, ratio: 0.8 }])
+  })
+
+  it('defines stable built-in font IDs and migrates legacy font family names', () => {
+    expect(BUILT_IN_TITLE_FONTS.map((font) => font.id)).toEqual([
+      'builtin:system-sans-serif',
+      'builtin:microsoft-yahei',
+      'builtin:simsun',
+      'builtin:simhei',
+      'builtin:kaiti',
+      'builtin:fangsong',
+      'builtin:arial',
+      'builtin:helvetica',
+      'builtin:times-new-roman',
+      'builtin:georgia',
+      'builtin:verdana',
+    ])
+
+    expect(normalizeImportedSettings({ titleFontFamily: '  georgia  ' })).toMatchObject({
+      titleFontId: 'builtin:georgia',
+      titleFontName: 'Georgia',
+    })
+    expect(normalizeImportedSettings({ titleFontFamily: 'Unknown Font' })).toMatchObject({
+      titleFontId: DEFAULT_TITLE_FONT_ID,
+      titleFontName: DEFAULT_TITLE_FONT_NAME,
+    })
+  })
+
+  it('normalizes font references by ID without matching unknown IDs by name', () => {
+    expect(
+      normalizeImportedSettings({
+        titleFontId: 'builtin:arial',
+        titleFontName: 'Wrong snapshot',
+      }),
+    ).toMatchObject({
+      titleFontId: 'builtin:arial',
+      titleFontName: 'Arial',
+    })
+
+    expect(
+      normalizeImportedSettings({
+        titleFontId: '6ba7b810-9dad-41d1-80b4-00c04fd430c8',
+        titleFontName: '  Custom Font  ',
+      }),
+    ).toMatchObject({
+      titleFontId: '6ba7b810-9dad-41d1-80b4-00c04fd430c8',
+      titleFontName: 'Custom Font',
+    })
+
+    expect(
+      normalizeImportedSettings({
+        titleFontId: 'missing-font-id',
+        titleFontName: 'Arial',
+      }),
+    ).toMatchObject({
+      titleFontId: DEFAULT_TITLE_FONT_ID,
+      titleFontName: DEFAULT_TITLE_FONT_NAME,
+    })
+  })
+
+  it('covers stage 8 defaults, cloning, full comparison, and render comparison', () => {
+    const defaults = createDefaultSettings()
+    expect(defaults).toMatchObject({
+      titleFontId: DEFAULT_TITLE_FONT_ID,
+      titleFontName: DEFAULT_TITLE_FONT_NAME,
+      exportScaleMode: 'auto',
+      exportPixelRatio: 1,
+      jpegQuality: 0.92,
+      targetFileSizeEnabled: false,
+      targetFileSizeMb: 20,
+      headerTransitionEnabled: false,
+      headerTransitionHeight: 20,
+      headerTransitionBlur: 8,
+      footerTransitionEnabled: false,
+      footerTransitionHeight: 20,
+      footerTransitionBlur: 8,
+      footerBackgroundColor: null,
+    })
+
+    const cloned = cloneSettings(defaults)
+    expect(areSettingsEqual(defaults, cloned)).toBe(true)
+    expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
+
+    cloned.targetFileSizeEnabled = true
+    expect(areSettingsEqual(defaults, cloned)).toBe(false)
+    expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
+
+    cloned.targetFileSizeEnabled = false
+    cloned.headerTransitionBlur = 20
+    expect(areSettingsEqual(defaults, cloned)).toBe(false)
+    expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
+
+    cloned.headerTransitionBlur = defaults.headerTransitionBlur
+    cloned.footerBackgroundColor = '#123456'
+    expect(areSettingsEqual(defaults, cloned)).toBe(false)
+    expect(areRenderSettingsEqual(defaults, cloned)).toBe(false)
+
+    cloned.footerBackgroundColor = defaults.footerBackgroundColor
+    cloned.headerTransitionEnabled = true
+    expect(areSettingsEqual(defaults, cloned)).toBe(false)
+    expect(areRenderSettingsEqual(defaults, cloned)).toBe(false)
   })
 })

@@ -22,6 +22,8 @@ export interface ComputeLongImageLayoutInput {
 
 const MIN_COLUMNS = 1
 const DECORATION_INSET = 8
+const MAX_TRANSITION_HEIGHT = 240
+const MAX_HEADER_BLEND_HEIGHT = 20
 
 export function computeCanvasWidth(settings: WorkspaceSettings) {
   const columns = normalizeColumns(settings.columns)
@@ -49,12 +51,40 @@ export function computeLongImageLayout({
   const width = computeCanvasWidth(settings)
   const header = computeTemplateLayout('header', headerImage, width, 0)
   const hasModules = modules.length > 0
+  const headerTransitionRect = computeHeaderBlendRect(
+    header,
+    settings.headerTransitionEnabled,
+    settings.headerTransitionHeight,
+  )
   const bodyStartY =
-    (header?.rect.height ?? 0) + (header && hasModules ? normalizeNumber(settings.headerModuleGap) : 0)
+    (header?.rect.height ?? 0) +
+    (header && hasModules ? normalizeNumber(settings.headerModuleGap) : 0)
   const bodyLayout = computeBodyLayout(settings, modules, decorationImage, width, bodyStartY)
   const footerAreaY = bodyLayout.nextY + (footerImage && hasModules ? normalizeNumber(settings.moduleFooterGap) : 0)
-  const footer = computeFooterLayout(footerImage, width, footerAreaY, settings.footerPadding)
+  // Keep existing footer top padding before the transition so the transition remains adjacent to the footer image.
+  const footerTransitionRect = computeTransitionRect(
+    footerImage,
+    settings.footerTransitionEnabled,
+    settings.footerTransitionHeight,
+    footerAreaY + (footerImage ? normalizeNumber(settings.footerPadding.top) : 0),
+    width,
+  )
+  const footer = computeFooterLayout(
+    footerImage,
+    width,
+    footerAreaY + (footerTransitionRect?.height ?? 0),
+    settings.footerPadding,
+    settings.footerImageScale,
+  )
   const height = footer ? footer.rect.y + footer.rect.height + normalizeNumber(settings.footerPadding.bottom) : footerAreaY
+  const footerAreaRect = footer
+    ? {
+        x: 0,
+        y: footerTransitionRect ? footerTransitionRect.y + footerTransitionRect.height : footerAreaY,
+        width,
+        height: height - (footerTransitionRect ? footerTransitionRect.y + footerTransitionRect.height : footerAreaY),
+      }
+    : null
   const imageCount = modules.reduce((total, moduleItem) => total + moduleItem.images.length, 0)
 
   return {
@@ -73,7 +103,10 @@ export function computeLongImageLayout({
       height: bodyLayout.nextY - bodyStartY,
     },
     header,
+    headerTransitionRect,
     footer,
+    footerAreaRect,
+    footerTransitionRect,
     modules: bodyLayout.modules,
     stats: {
       moduleCount: modules.length,
@@ -81,6 +114,47 @@ export function computeLongImageLayout({
       rowCount: bodyLayout.modules.reduce((total, moduleLayout) => total + moduleLayout.rows.length, 0),
     },
   }
+}
+
+function computeHeaderBlendRect(
+  header: TemplateImageLayout | null,
+  enabled: boolean,
+  requestedHeight: number,
+): LayoutRect | null {
+  if (!header || !enabled) {
+    return null
+  }
+
+  const height = Math.min(
+    normalizeNumber(requestedHeight),
+    MAX_HEADER_BLEND_HEIGHT,
+    header.rect.height,
+  )
+  if (height <= 0 || header.rect.width <= 0) {
+    return null
+  }
+
+  return {
+    x: header.rect.x,
+    y: header.rect.y + header.rect.height - height,
+    width: header.rect.width,
+    height,
+  }
+}
+
+function computeTransitionRect(
+  template: TemplateImageLayout | TemplateImage | null,
+  enabled: boolean,
+  requestedHeight: number,
+  y: number,
+  width: number,
+): LayoutRect | null {
+  const height = Math.min(normalizeNumber(requestedHeight), MAX_TRANSITION_HEIGHT)
+  if (!template || !enabled || height <= 0 || width <= 0) {
+    return null
+  }
+
+  return { x: 0, y, width, height }
 }
 
 function computeTemplateLayout(
@@ -111,6 +185,7 @@ function computeFooterLayout(
   width: number,
   y: number,
   padding: WorkspaceSettings['footerPadding'],
+  footerImageScale: number,
 ): TemplateImageLayout | null {
   if (!image) {
     return null
@@ -119,18 +194,23 @@ function computeFooterLayout(
   const left = Math.min(normalizeNumber(padding.left), Math.max(0, width - 1))
   const right = Math.min(normalizeNumber(padding.right), Math.max(0, width - left - 1))
   const availableWidth = Math.max(1, width - left - right)
-  const imageHeight = scaleHeight(image.width, image.height, availableWidth)
+  const footerScale = normalizeNumber(footerImageScale) || 1
+  const scaledWidth = image.width * footerScale
+  const scaledHeight = image.height * footerScale
+  const fitScale = Math.min(1, availableWidth / scaledWidth)
+  const displayWidth = scaledWidth * fitScale
+  const displayHeight = scaledHeight * fitScale
 
   return {
     type: 'footer',
     image,
     rect: {
-      x: left,
+      x: left + Math.max(0, (availableWidth - displayWidth) / 2),
       y: y + normalizeNumber(padding.top),
-      width: availableWidth,
-      height: imageHeight,
+      width: displayWidth,
+      height: displayHeight,
     },
-    scale: image.width > 0 ? availableWidth / image.width : 0,
+    scale: image.width > 0 ? displayWidth / image.width : 0,
   }
 }
 

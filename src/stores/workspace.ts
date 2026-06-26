@@ -24,10 +24,10 @@ import {
   cloneModules,
   cloneSettings,
   createDefaultSettings,
-  DEFAULT_JPEG_QUALITY,
   normalizeImportedSettings,
 } from '../utils/settings'
 import { clearCanvasImageCache } from '../utils/canvasRenderer'
+import { resolveAvailableTitleFontReference } from '../utils/fontRuntime'
 import { computeLongImageLayout } from '../utils/layout'
 import type {
   AssetImportStats,
@@ -250,7 +250,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
     try {
       const config = await readWorkspaceConfigFile(firstFile)
-      const nextSettings = config.settings
+      const nextSettings = cloneSettings(config.settings)
+      const resolvedFont = resolveAvailableTitleFontReference(nextSettings.titleFontId, nextSettings.titleFontName)
+      nextSettings.titleFontId = resolvedFont.titleFontId
+      nextSettings.titleFontName = resolvedFont.titleFontName
       nextHeaderImage = await configPayloadToTemplateImage(config.headerImage)
       nextFooterImage = await configPayloadToTemplateImage(config.footerImage)
       nextDecorationImage = config.moduleHeaderDecorationImage
@@ -276,7 +279,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
       progress.stage = 'rendering'
       progress.percent = 35
-      progress.message = '历史配置已导入，正在刷新预览'
+      if (resolvedFont.missingFontName) {
+        errors.value = [
+          `当前环境中缺少字体「${resolvedFont.missingFontName}」，已切换为默认字体「${resolvedFont.titleFontName}」`,
+        ]
+      }
+      progress.message = resolvedFont.missingFontName
+        ? '历史配置已导入，缺失字体已回退，正在刷新预览'
+        : '历史配置已导入，正在刷新预览'
     } catch (error) {
       releaseUniqueImages([nextHeaderImage, nextFooterImage, nextDecorationImage])
       setError(error instanceof Error ? error.message : '历史配置导入失败')
@@ -333,7 +343,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
     const exportedSettings = cloneSettings(normalizeImportedSettings(appliedSettings))
     exportedSettings.configExportFileName = settings.configExportFileName
-    exportedSettings.jpegQuality = DEFAULT_JPEG_QUALITY
     const config: WorkspaceConfigFile = {
       version: 1,
       exportedAt: new Date().toISOString(),

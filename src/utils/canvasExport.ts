@@ -11,6 +11,17 @@ export interface CanvasExportRisk {
 export interface CanvasExportOptions {
   format: WorkspaceSettings['exportFormat']
   fileName: string
+  jpegQuality?: number
+}
+
+export interface CanvasEncodingOptions {
+  format: WorkspaceSettings['exportFormat']
+  jpegQuality?: number
+}
+
+export interface ExportBlobSaveOptions {
+  format: WorkspaceSettings['exportFormat']
+  fileName: string
 }
 
 export interface CanvasExportResult {
@@ -26,19 +37,25 @@ const WARNING_CANVAS_PIXELS = 80_000_000
 const BLOCKED_CANVAS_PIXELS = 160_000_000
 
 export function assessCanvasExportRisk(canvas: HTMLCanvasElement): CanvasExportRisk {
-  const pixels = canvas.width * canvas.height
+  return assessCanvasExportDimensions(canvas)
+}
 
-  if (canvas.width <= 0 || canvas.height <= 0) {
+export function assessCanvasExportDimensions(dimensions: { width: number; height: number }): CanvasExportRisk {
+  const width = normalizeCandidateDimension(dimensions.width)
+  const height = normalizeCandidateDimension(dimensions.height)
+  const pixels = width * height
+
+  if (width <= 0 || height <= 0) {
     return {
       level: 'blocked',
       message: '当前 Canvas 还没有可导出的内容',
     }
   }
 
-  if (canvas.width > MAX_CANVAS_SIDE || canvas.height > MAX_CANVAS_SIDE || pixels > BLOCKED_CANVAS_PIXELS) {
+  if (width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE || pixels > BLOCKED_CANVAS_PIXELS) {
     return {
       level: 'blocked',
-      message: `当前长图尺寸 ${canvas.width} × ${canvas.height}px，可能超过浏览器导出能力，请降低图片宽度或列数后重试`,
+      message: `当前长图尺寸 ${width} × ${height}px，可能超过浏览器导出能力，请降低图片宽度或列数后重试`,
     }
   }
 
@@ -70,9 +87,17 @@ export function resolveHighQualityExportPixelRatio(layout: LongImageLayout) {
 }
 
 export async function exportCanvasToFile(canvas: HTMLCanvasElement, options: CanvasExportOptions) {
+  const blob = await encodeCanvasToBlob(canvas, options)
+  return saveExportBlob(blob, options)
+}
+
+export async function encodeCanvasToBlob(canvas: HTMLCanvasElement, options: CanvasEncodingOptions) {
   const mimeType = options.format === 'jpg' ? 'image/jpeg' : 'image/png'
-  const quality = options.format === 'jpg' ? 1 : undefined
-  const blob = await canvasToBlob(canvas, mimeType, quality)
+  const quality = options.format === 'jpg' ? normalizeJpegQuality(options.jpegQuality) : undefined
+  return canvasToBlob(canvas, mimeType, quality)
+}
+
+export async function saveExportBlob(blob: Blob, options: ExportBlobSaveOptions) {
   const extension = options.format === 'jpg' ? 'jpg' : 'png'
   const fileName = ensureFileExtension(options.fileName, extension, 'activity-long-image')
 
@@ -227,6 +252,14 @@ function getRectSourceRatio(image: { width: number; height: number }, rect: Layo
 
 function roundPixelRatio(pixelRatio: number) {
   return Math.floor(pixelRatio * 100) / 100
+}
+
+function normalizeCandidateDimension(value: number) {
+  return Number.isFinite(value) ? Math.max(0, Math.ceil(value)) : 0
+}
+
+function normalizeJpegQuality(quality = 1) {
+  return Number.isFinite(quality) ? Math.max(0, Math.min(1, quality)) : 1
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: number) {

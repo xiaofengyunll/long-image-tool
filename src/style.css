@@ -655,6 +655,129 @@ h2 {
   gap: 0 12px;
 }
 
+.color-picker-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-format-alert {
+  margin-bottom: 14px;
+}
+
+.export-target-toggle {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  color: #20242a;
+  font-size: 14px;
+}
+
+.export-target-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.export-help {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid #a8b8c8;
+  border-radius: 50%;
+  color: #52677b;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  background: #ffffff;
+  cursor: help;
+}
+
+.export-help:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+
+.export-help__tooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 20;
+  width: 240px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  background: #303133;
+  box-shadow: 0 6px 18px rgba(31, 41, 55, 0.18);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
+}
+
+.export-help:hover + .export-help__tooltip,
+.export-help:focus + .export-help__tooltip,
+.export-help:focus-visible + .export-help__tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.export-scale-help-list {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.export-scale-help-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.export-scale-help-trigger {
+  position: relative;
+  display: inline-flex;
+}
+
+.export-scale-help-tooltip {
+  right: 0;
+  left: auto;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.export-progress-detail {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #b8dcff;
+  border-radius: 8px;
+  color: #52677b;
+  font-size: 12px;
+  background: #eef7ff;
+}
+
+.export-progress-detail strong {
+  color: #1f5f99;
+  font-size: 13px;
+}
+
 .row-crop-panel {
   display: grid;
   gap: 12px;
@@ -852,6 +975,126 @@ h2 {
 .module-title span {
   position: relative;
   z-index: 1;
+}
+
+.title-font-field {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.font-field-note {
+  display: block;
+  margin-top: 6px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.font-file-picker {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.font-file-picker span {
+  min-width: 0;
+  overflow: hidden;
+  color: #606266;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.font-manager-list {
+  display: grid;
+  gap: 12px;
+}
+
+.font-manager-list__header,
+.font-manager-item,
+.font-manager-item__actions {
+  display: flex;
+  align-items: center;
+}
+
+.font-manager-list__header,
+.font-manager-item {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.font-manager-list__items {
+  display: grid;
+  max-height: 240px;
+  gap: 8px;
+  overflow: auto;
+}
+
+.font-manager-item {
+  padding: 10px 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #fafcff;
+}
+
+.font-manager-item > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.font-manager-item small {
+  overflow: hidden;
+  color: #909399;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.font-manager-item__actions {
+  flex: none;
+  gap: 8px;
+}
+
+.font-manager-editor-title {
+  margin: 0 0 16px;
+  color: #303133;
+  font-size: 16px;
+}
+
+.add-font-dialog__error {
+  margin-top: 4px;
+}
+
+.add-font-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.transition-setting {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #e4e9f0;
+  border-radius: 8px;
+  background: #f9fbfd;
+}
+
+.transition-setting + .transition-setting {
+  margin-top: 12px;
+}
+
+.transition-setting__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #303844;
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .module-decoration {

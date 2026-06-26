@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useWorkspaceStore } from '../../src/stores/workspace'
+import { createDefaultSettings } from '../../src/utils/settings'
 import type { ConfigImagePayload } from '../../src/types/workspace'
 
 function imageFile(name: string) {
@@ -16,6 +17,23 @@ function configImage(name: string): ConfigImagePayload {
     height: 1,
     dataUrl: 'data:image/png;base64,aW1hZ2U=',
   }
+}
+
+function workspaceConfigFile(settings = createDefaultSettings()) {
+  return new File(
+    [
+      JSON.stringify({
+        version: 1,
+        exportedAt: '2026-06-11T00:00:00.000Z',
+        headerImage: configImage('header.png'),
+        footerImage: configImage('footer.png'),
+        moduleHeaderDecorationImage: null,
+        settings,
+      }),
+    ],
+    'workspace.json',
+    { type: 'application/json' },
+  )
 }
 
 describe('workspace render revision', () => {
@@ -179,5 +197,20 @@ describe('workspace render revision', () => {
     expect(store.hasPendingSettings).toBe(false)
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:generated-1')
+  })
+
+  it('falls missing imported fonts back to the default reference and reports the original name', async () => {
+    const store = useWorkspaceStore()
+    const settings = createDefaultSettings()
+    settings.titleFontId = '6ba7b810-9dad-41d1-80b4-00c04fd430c8'
+    settings.titleFontName = 'Missing Custom Font'
+
+    await store.importWorkspaceConfig([workspaceConfigFile(settings)])
+
+    expect(store.settings.titleFontId).toBe('builtin:system-sans-serif')
+    expect(store.settings.titleFontName).toBe('System Sans')
+    expect(store.appliedSettings.titleFontId).toBe('builtin:system-sans-serif')
+    expect(store.errors).toEqual(['当前环境中缺少字体「Missing Custom Font」，已切换为默认字体「System Sans」'])
+    expect(store.progress.message).toBe('历史配置已导入，缺失字体已回退，正在刷新预览')
   })
 })
