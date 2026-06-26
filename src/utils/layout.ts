@@ -11,6 +11,7 @@ import type {
   TemplateImageLayout,
   WorkspaceSettings,
 } from '../types/workspace'
+import type { TextBox } from '../types/textBox'
 
 export interface ComputeLongImageLayoutInput {
   settings: WorkspaceSettings
@@ -18,6 +19,7 @@ export interface ComputeLongImageLayoutInput {
   headerImage: TemplateImage | null
   footerImage: TemplateImage | null
   decorationImage: DecorationImage | null
+  textBoxes: TextBox[]
 }
 
 const MIN_COLUMNS = 1
@@ -47,6 +49,7 @@ export function computeLongImageLayout({
   headerImage,
   footerImage,
   decorationImage,
+  textBoxes,
 }: ComputeLongImageLayoutInput): LongImageLayout {
   const width = computeCanvasWidth(settings)
   const header = computeTemplateLayout('header', headerImage, width, 0)
@@ -108,6 +111,7 @@ export function computeLongImageLayout({
     footerAreaRect,
     footerTransitionRect,
     modules: bodyLayout.modules,
+    textBoxes,
     stats: {
       moduleCount: modules.length,
       imageCount,

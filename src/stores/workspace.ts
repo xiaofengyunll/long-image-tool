@@ -30,8 +30,10 @@ import { clearCanvasImageCache } from '../utils/canvasRenderer'
 import { createUndoStack } from '../utils/undoStack'
 import { resolveAvailableTitleFontReference } from '../utils/fontRuntime'
 import { computeLongImageLayout } from '../utils/layout'
+import { createDefaultTextBoxStyle, generateTextBoxId } from '../types/textBox'
 import type {
   AssetImportStats,
+  ConfigTextBoxPayload,
   DecorationImage,
   ImportedFileSummary,
   ImportSlot,
@@ -41,6 +43,7 @@ import type {
   WorkspaceConfigFile,
   WorkspaceSettings,
 } from '../types/workspace'
+import type { TextBox } from '../types/textBox'
 import type { PsbImportState, PsbTemplateConfigPatch } from '../types/psb'
 
 const formatTime = () =>
@@ -87,6 +90,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const moduleCount = ref(0)
   const imageCount = ref(0)
   const renderRevision = ref(0)
+  const textBoxes = ref<TextBox[]>([])
   const psbImport = reactive<PsbImportState>({
     sourcePath: '',
     result: null,
@@ -104,6 +108,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       headerImage: headerImage.value,
       footerImage: footerImage.value,
       decorationImage: appliedModuleDecorationImage.value,
+      textBoxes: textBoxes.value,
     }),
   )
   const estimatedCanvasWidth = computed(() => Math.round(longImageLayout.value.width))
@@ -278,6 +283,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       appliedModuleDecorationImage.value = nextDecorationImage
       imports.header = createTemplateSummary(nextHeaderImage)
       imports.footer = createTemplateSummary(nextFooterImage)
+
+      if (config.textBoxes && Array.isArray(config.textBoxes)) {
+        textBoxes.value = config.textBoxes.map((tb: ConfigTextBoxPayload) => ({
+          ...tb,
+          id: generateTextBoxId(),
+        }))
+      }
+
       clearCanvasImageCache()
       bumpRenderRevision()
 
@@ -356,6 +369,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         ? await templateImageToConfigPayload(appliedModuleDecorationImage.value)
         : null,
       settings: exportedSettings,
+      textBoxes: textBoxes.value.map(tb => ({
+        text: tb.text,
+        x: tb.x,
+        y: tb.y,
+        width: tb.width,
+        height: tb.height,
+        style: tb.style,
+      })),
     }
 
     const result = await downloadWorkspaceConfigFile(config, settings.configExportFileName)
@@ -720,6 +741,31 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }))
   }
 
+  function addTextBox(x: number, y: number, width: number, height: number) {
+    pushUndoSnapshot()
+    textBoxes.value = [
+      ...textBoxes.value,
+      {
+        id: generateTextBoxId(),
+        text: '',
+        x,
+        y,
+        width,
+        height,
+        style: createDefaultTextBoxStyle(),
+      },
+    ]
+  }
+
+  function updateTextBox(id: string, patch: Partial<TextBox>) {
+    textBoxes.value = textBoxes.value.map(tb => tb.id === id ? { ...tb, ...patch } : tb)
+  }
+
+  function removeTextBox(id: string) {
+    pushUndoSnapshot()
+    textBoxes.value = textBoxes.value.filter(tb => tb.id !== id)
+  }
+
   function bumpRenderRevision() {
     renderRevision.value += 1
   }
@@ -738,6 +784,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       headerImage: headerImage.value ? { ...headerImage.value } : null,
       footerImage: footerImage.value ? { ...footerImage.value } : null,
       decorationImage: moduleDecorationImage.value ? { ...moduleDecorationImage.value } : null,
+      textBoxes: textBoxes.value,
     })
   }
 
@@ -791,6 +838,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       moduleCount.value = modules.value.length
       imageCount.value = modules.value.reduce((sum, m) => sum + m.images.length, 0)
 
+      // Restore text boxes
+      if (Array.isArray(state.textBoxes)) {
+        textBoxes.value = state.textBoxes
+      }
+
       bumpRenderRevision()
       return true
     } catch {
@@ -825,6 +877,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     estimatedLayoutRows,
     hasRequiredImages,
     hasPendingSettings,
+    textBoxes,
+    addTextBox,
+    updateTextBox,
+    removeTextBox,
     importTemplateImage,
     importAssetFolder,
     importAssetArchive,

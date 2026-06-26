@@ -1,3 +1,5 @@
+import type { TextBox, TextBoxStyle } from './textBox'
+
 export interface EdgeSpacing {
   top: number
   right: number
@@ -238,6 +240,7 @@ export interface LongImageLayout {
   footerAreaRect: LayoutRect | null
   footerTransitionRect: LayoutRect | null
   modules: ModuleLayout[]
+  textBoxes: TextBox[]
   stats: {
     moduleCount: number
     imageCount: number
@@ -254,6 +257,15 @@ export interface ConfigImagePayload {
   dataUrl: string
 }
 
+export interface ConfigTextBoxPayload {
+  text: string
+  x: number
+  y: number
+  width: number
+  height: number
+  style: TextBoxStyle
+}
+
 export interface WorkspaceConfigFile {
   version: 1
   exportedAt: string
@@ -261,4 +273,5 @@ export interface WorkspaceConfigFile {
   footerImage: ConfigImagePayload
   moduleHeaderDecorationImage: ConfigImagePayload | null
   settings: WorkspaceSettings
+  textBoxes?: ConfigTextBoxPayload[]
 }

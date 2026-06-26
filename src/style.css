@@ -630,6 +630,27 @@ h2 {
   margin-left: 0;
 }
 
+.text-box-editor {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e5ebf2;
+  border-radius: 8px;
+  background: #fbfdff;
+}
+
+.text-box-editor + .text-box-editor {
+  margin-top: 10px;
+}
+
+.text-box-editor .el-form-item {
+  margin-bottom: 12px;
+}
+
+.text-box-editor .el-form-item:last-child {
+  margin-bottom: 0;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

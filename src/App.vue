@@ -8,6 +8,7 @@ import {
   Delete,
   Document,
   Download,
+  Edit,
   FolderOpened,
   Histogram,
   MagicStick,
@@ -70,6 +71,7 @@ const {
   psbImport,
   renderRevision,
   settings,
+  textBoxes,
 } = storeToRefs(store)
 
 interface PsbLayerTreeNode extends PsbLayerNode {
@@ -702,6 +704,12 @@ function handleUndo() {
     ElMessage.info('没有可以撤回的操作')
   }
 }
+
+function addTextBoxAtCenter() {
+    const x = Math.round(estimatedCanvasWidth.value * 0.25)
+    const y = 100
+    store.addTextBox(x, y, 200, 60)
+  }
 
 
 async function renderPreview() {
@@ -1547,6 +1555,54 @@ async function exportConfigFile() {
             </el-form>
           </section>
 
+          <section v-if="store.textBoxes.length > 0" class="section-block">
+            <div class="section-title">
+              <el-icon><Edit /></el-icon>
+              <h2>文本框 ({{ store.textBoxes.length }})</h2>
+            </div>
+            <div v-for="tb in store.textBoxes" :key="tb.id" class="text-box-editor">
+              <el-form label-position="top">
+                <el-form-item label="文字内容">
+                  <el-input v-model="tb.text" type="textarea" :rows="2" />
+                </el-form-item>
+                <div class="form-grid">
+                  <el-form-item label="X">
+                    <el-input-number v-model="tb.x" :min="0" controls-position="right" />
+                  </el-form-item>
+                  <el-form-item label="Y">
+                    <el-input-number v-model="tb.y" :min="0" controls-position="right" />
+                  </el-form-item>
+                  <el-form-item label="宽度">
+                    <el-input-number v-model="tb.width" :min="10" controls-position="right" />
+                  </el-form-item>
+                  <el-form-item label="高度">
+                    <el-input-number v-model="tb.height" :min="10" controls-position="right" />
+                  </el-form-item>
+                </div>
+                <el-form-item label="字号">
+                  <el-input-number v-model="tb.style.fontSize" :min="8" :max="200" controls-position="right" />
+                </el-form-item>
+                <el-form-item label="颜色">
+                  <el-color-picker v-model="tb.style.color" />
+                </el-form-item>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <el-checkbox v-model="tb.style.bold">加粗</el-checkbox>
+                  <el-checkbox v-model="tb.style.italic">斜体</el-checkbox>
+                </div>
+                <el-form-item label="对齐">
+                  <el-radio-group v-model="tb.style.textAlign">
+                    <el-radio value="left">左</el-radio>
+                    <el-radio value="center">中</el-radio>
+                    <el-radio value="right">右</el-radio>
+                  </el-radio-group>
+                </el-form-item>
+                <el-button type="danger" plain :icon="Delete" @click="store.removeTextBox(tb.id)">
+                  删除文本框
+                </el-button>
+              </el-form>
+            </div>
+          </section>
+
           <section class="section-block">
             <div class="section-title">
               <el-icon><Download /></el-icon>
@@ -1685,6 +1741,7 @@ async function exportConfigFile() {
               <span>{{ Math.round(previewScale * 100) }}%</span>
               <el-slider v-model="previewScale" :min="0.25" :max="1" :step="0.05" />
             </div>
+            <el-button :icon="Edit" @click="addTextBoxAtCenter">添加文本框</el-button>
             <el-button :icon="RefreshLeft" :disabled="!store.canUndo()" @click="handleUndo">撤回</el-button>
             <el-button :icon="Refresh" @click="store.resetSettings()">重置</el-button>
             <el-button v-if="isExporting && activeExportController" type="danger" plain @click="cancelExport">

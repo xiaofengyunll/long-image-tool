@@ -1,3 +1,4 @@
+import type { TextBox } from '../types/textBox'
 import type { ImageLayout, LayoutRect, LongImageLayout, WorkspaceSettings } from '../types/workspace'
 import { quoteCanvasFontFamily, resolveTitleFontById, type TitleFontResolution } from './fontRuntime'
 import { DEFAULT_TITLE_FONT } from './settings'
@@ -131,6 +132,12 @@ export async function renderLongImageToCanvas(
         drawTemplateEdgeTransition(context, image, layout.footerTransitionRect, 'footer', settings.backgroundColor)
       }
     }
+  }
+
+  // Draw text boxes (on top of everything)
+  for (const textBox of layout.textBoxes) {
+    if (!textBox.text.trim()) continue
+    drawTextBox(context, textBox)
   }
 
   options.onProgress?.(100, 'Canvas 预览已更新')
@@ -858,6 +865,33 @@ function trimTextToWidth(context: CanvasRenderingContext2D, text: string, maxWid
   }
 
   return `${text.slice(0, left)}${ellipsis}`
+}
+
+function drawTextBox(context: CanvasRenderingContext2D, textBox: TextBox) {
+  const { x, y, width, height, text, style } = textBox
+
+  context.save()
+  context.fillStyle = style.color
+  const fontWeight = style.bold ? '700' : '400'
+  const fontStyle = style.italic ? 'italic' : 'normal'
+  const fontFamily = quoteCanvasFontFamily(style.fontFamily)
+  context.font = `${fontStyle} ${fontWeight} ${style.fontSize}px ${fontFamily}`
+
+  let textX: number
+  if (style.textAlign === 'center') {
+    context.textAlign = 'center'
+    textX = x + width / 2
+  } else if (style.textAlign === 'right') {
+    context.textAlign = 'right'
+    textX = x + width
+  } else {
+    context.textAlign = 'left'
+    textX = x
+  }
+
+  context.textBaseline = 'top'
+  context.fillText(text, textX, y, width)
+  context.restore()
 }
 
 function roundedRect(context: CanvasRenderingContext2D, rect: LayoutRect, radius: number) {
