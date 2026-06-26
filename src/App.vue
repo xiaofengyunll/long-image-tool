@@ -23,7 +23,8 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspaceStore } from './stores/workspace'
 import { saveExportBlob } from './utils/canvasExport'
-import { renderLongImageToCanvas } from './utils/canvasRenderer'
+import { hitTestTextBox, isContentEmpty, screenToCanvas } from './utils/canvasInteraction'
+import { drawTextBoxSelectionOverlay, renderLongImageToCanvas } from './utils/canvasRenderer'
 import {
   optimizeCanvasExport,
   resolveExportPixelRatio,
@@ -206,6 +207,10 @@ const rowCropPanelOpen = ref(false)
 const rowCropRuleCount = computed(() => settings.value.rowCropRatios.length)
 const previewScale = ref(0.58)
 const previewCanvas = ref<HTMLCanvasElement | null>(null)
+const textToolActive = ref(false)
+const editingTextBoxId = ref<string | null>(null)
+const editorText = ref('')
+const editorTextareaRef = ref<HTMLTextAreaElement | null>(null)
 const isExporting = ref(false)
 const exportProgressDetail = ref<ExportOptimizationProgress | null>(null)
 const isConfigExporting = ref(false)
@@ -294,11 +299,148 @@ watch(isPsbTemplateDialogOpen, (isOpen) => {
   }
 })
 
+const editingTextBox = computed(() => {
+  if (!editingTextBoxId.value) return null
+  return textBoxes.value.find(tb => tb.id === editingTextBoxId.value) ?? null
+})
+
+const editorOverlayStyle = computed(() => {
+  const tb = editingTextBox.value
+  if (!tb) return { display: 'none' }
+  return {
+    left: `${tb.x}px`,
+    top: `${tb.y}px`,
+    width: `${Math.max(tb.width, 100)}px`,
+    minHeight: `${Math.max(tb.height, tb.style.fontSize + 16)}px`,
+    fontSize: `${tb.style.fontSize}px`,
+    fontWeight: tb.style.bold ? '700' : '400',
+    fontStyle: tb.style.italic ? 'italic' : 'normal',
+    fontFamily: tb.style.fontFamily,
+    color: tb.style.color,
+    textAlign: tb.style.textAlign,
+    transform: `scale(${previewScale.value})`,
+    transformOrigin: 'top left',
+  }
+})
+
+const isDraggingTextBox = ref(false)
+const dragStartPos = ref({ x: 0, y: 0 })
+const dragStartBox = ref({ x: 0, y: 0, width: 0, height: 0 })
+const MIN_DRAG_DISTANCE = 5
+
+function handleCanvasMouseDown(event: MouseEvent) {
+  if (!textToolActive.value) return
+
+  if (editingTextBoxId.value) return
+
+  const canvas = previewCanvas.value
+  if (!canvas) return
+
+  const canvasRect = canvas.getBoundingClientRect()
+  const canvasPos = screenToCanvas(event.clientX, event.clientY, canvasRect, previewScale.value)
+
+  const hit = hitTestTextBox(canvasPos.x, canvasPos.y, textBoxes.value)
+
+  if (hit) {
+    enterEditMode(hit.id)
+    return
+  }
+
+  isDraggingTextBox.value = true
+  dragStartPos.value = { x: canvasPos.x, y: canvasPos.y }
+  dragStartBox.value = { x: canvasPos.x, y: canvasPos.y, width: 0, height: 0 }
+}
+
+function handleCanvasMouseMove(event: MouseEvent) {
+  if (!isDraggingTextBox.value) return
+
+  const canvas = previewCanvas.value
+  if (!canvas) return
+
+  const canvasRect = canvas.getBoundingClientRect()
+  const canvasPos = screenToCanvas(event.clientX, event.clientY, canvasRect, previewScale.value)
+
+  dragStartBox.value = {
+    x: Math.min(dragStartPos.value.x, canvasPos.x),
+    y: Math.min(dragStartPos.value.y, canvasPos.y),
+    width: Math.abs(canvasPos.x - dragStartPos.value.x),
+    height: Math.abs(canvasPos.y - dragStartPos.value.y),
+  }
+}
+
+function handleCanvasMouseUp(_event: MouseEvent) {
+  if (!isDraggingTextBox.value) return
+  isDraggingTextBox.value = false
+
+  const box = dragStartBox.value
+  const DEFAULT_TEXT_BOX_WIDTH = 200
+  const DEFAULT_TEXT_BOX_HEIGHT = 60
+
+  if (box.width < MIN_DRAG_DISTANCE && box.height < MIN_DRAG_DISTANCE) {
+    store.addTextBox(dragStartPos.value.x, dragStartPos.value.y, DEFAULT_TEXT_BOX_WIDTH, DEFAULT_TEXT_BOX_HEIGHT)
+  } else {
+    const clampedX = Math.max(0, box.x)
+    const clampedY = Math.max(0, box.y)
+    const maxX = estimatedCanvasWidth.value
+    const maxY = estimatedCanvasHeight.value
+    const clampedW = Math.min(box.width, maxX - clampedX)
+    const clampedH = Math.min(box.height, maxY - clampedY)
+
+    if (clampedW >= 10 && clampedH >= 10) {
+      store.addTextBox(clampedX, clampedY, clampedW, clampedH)
+    }
+  }
+
+  const newBox = textBoxes.value[textBoxes.value.length - 1]
+  if (newBox) {
+    enterEditMode(newBox.id)
+  }
+}
+
+function enterEditMode(textBoxId: string) {
+  const tb = textBoxes.value.find(t => t.id === textBoxId)
+  if (!tb) return
+  editingTextBoxId.value = textBoxId
+  editorText.value = tb.text
+}
+
+function exitEditMode() {
+  editingTextBoxId.value = null
+  editorText.value = ''
+}
+
+function handleEditorBlur() {
+  if (!editingTextBoxId.value) return
+  const trimmed = editorText.value.trim()
+  if (!trimmed) {
+    store.removeTextBox(editingTextBoxId.value)
+  } else {
+    store.updateTextBox(editingTextBoxId.value, { text: trimmed })
+  }
+  exitEditMode()
+}
+
+function handleEditorCancel() {
+  exitEditMode()
+}
+
+watch(editingTextBoxId, (id) => {
+  if (id) {
+    nextTick(() => {
+      const editor = document.querySelector('.text-box-editor.is-editing')
+      editor?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
+  }
+})
+
 onMounted(() => {
   document.addEventListener('mousedown', handleDocumentMouseDown)
   document.addEventListener('keydown', handleDocumentKeydown)
-  const stage = document.querySelector('.preview-stage')
+  const stage = document.querySelector<HTMLElement>('.preview-stage')
   stage?.addEventListener('wheel', handlePreviewWheel, { passive: false })
+  stage?.addEventListener('mousedown', handleCanvasMouseDown as EventListener)
+  document.addEventListener('mousemove', handleCanvasMouseMove)
+  document.addEventListener('mouseup', handleCanvasMouseUp)
   void loadLocalTitleFonts()
 })
 
@@ -308,8 +450,11 @@ onBeforeUnmount(() => {
   activeExportController.value?.abort()
   document.removeEventListener('mousedown', handleDocumentMouseDown)
   document.removeEventListener('keydown', handleDocumentKeydown)
-  const stage = document.querySelector('.preview-stage')
+  const stage = document.querySelector<HTMLElement>('.preview-stage')
   stage?.removeEventListener('wheel', handlePreviewWheel)
+  stage?.removeEventListener('mousedown', handleCanvasMouseDown as EventListener)
+  document.removeEventListener('mousemove', handleCanvasMouseMove)
+  document.removeEventListener('mouseup', handleCanvasMouseUp)
 })
 
 async function handleFileChange(event: Event, slot: ImportSlot) {
@@ -685,6 +830,10 @@ function handleDocumentMouseDown(event: MouseEvent) {
 
 function handleDocumentKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
+    if (editingTextBoxId.value) {
+      handleEditorCancel()
+      return
+    }
     closePsbLayerContextMenu()
   }
 
@@ -723,6 +872,7 @@ function handleDocumentKeydown(event: KeyboardEvent) {
 }
 
 function handlePreviewWheel(event: Event) {
+  if (editingTextBoxId.value) return
   const wheelEvent = event as WheelEvent
   if (!wheelEvent.ctrlKey) return
   event.preventDefault()
@@ -766,6 +916,12 @@ async function renderPreview() {
     })
 
     if (currentSequence === renderSequence && !controller.signal.aborted) {
+      if (editingTextBoxId.value && editingTextBox.value) {
+        const ctx = previewCanvas.value.getContext('2d')
+        if (ctx) {
+          drawTextBoxSelectionOverlay(ctx, editingTextBox.value)
+        }
+      }
       store.completeRender(`Canvas 预览已更新：${estimatedCanvasWidth.value} × ${estimatedCanvasHeight.value}px`)
     }
   } catch (error) {
@@ -1574,7 +1730,7 @@ async function exportConfigFile() {
               <el-icon><Edit /></el-icon>
               <h2>文本框 ({{ store.textBoxes.length }})</h2>
             </div>
-            <div v-for="tb in store.textBoxes" :key="tb.id" class="text-box-editor">
+            <div v-for="tb in store.textBoxes" :key="tb.id" class="text-box-editor" :class="{ 'is-editing': editingTextBoxId === tb.id }">
               <el-form label-position="top">
                 <el-form-item label="文字内容">
                   <el-input
@@ -1787,7 +1943,9 @@ async function exportConfigFile() {
             <el-badge :value="localTitleFonts.length" :hidden="localTitleFonts.length === 0">
               <el-button :icon="Setting" @click="openFontManagerDialog">管理字体</el-button>
             </el-badge>
-            <el-button :icon="Edit" @click="addTextBoxDefault">添加文本框</el-button>
+            <el-button :icon="Edit" :type="textToolActive ? 'primary' : 'default'" @click="textToolActive = !textToolActive">
+              {{ textToolActive ? '文本工具 (开)' : '添加文本框' }}
+            </el-button>
             <el-button :icon="RefreshLeft" :disabled="!store.canUndo()" @click="handleUndo">撤回</el-button>
             <el-button :icon="Refresh" @click="store.resetSettings()">重置</el-button>
             <el-button v-if="isExporting && activeExportController" type="danger" plain @click="cancelExport">
@@ -1799,7 +1957,7 @@ async function exportConfigFile() {
           </div>
         </header>
 
-        <section class="preview-stage">
+        <section class="preview-stage" :class="{ 'text-tool-active': textToolActive }">
           <div v-if="hasRenderablePreview" class="canvas-preview" :style="canvasViewportStyle">
             <canvas
               ref="previewCanvas"
@@ -1808,7 +1966,16 @@ async function exportConfigFile() {
               aria-label="长图 Canvas 预览"
             />
           </div>
-          <el-empty v-else class="preview-empty" description="导入头尾模板和素材后生成预览" :image-size="96" />
+          <div v-if="editingTextBoxId && editingTextBox" class="canvas-textarea-overlay" :style="editorOverlayStyle">
+            <textarea
+              ref="editorTextareaRef"
+              v-model="editorText"
+              class="canvas-textarea-overlay__input"
+              @blur="handleEditorBlur"
+              @keydown.escape.prevent="handleEditorCancel"
+            />
+          </div>
+          <el-empty v-if="!hasRenderablePreview" class="preview-empty" description="导入头尾模板和素材后生成预览" :image-size="96" />
         </section>
 
         <footer class="status-bar">
