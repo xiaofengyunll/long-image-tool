@@ -23,7 +23,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspaceStore } from './stores/workspace'
 import { saveExportBlob } from './utils/canvasExport'
-import { hitTestTextBox, isContentEmpty, screenToCanvas } from './utils/canvasInteraction'
+import { hitTestTextBox, screenToCanvas } from './utils/canvasInteraction'
 import { drawTextBoxSelectionOverlay, renderLongImageToCanvas } from './utils/canvasRenderer'
 import {
   optimizeCanvasExport,
@@ -886,13 +886,6 @@ function handleUndo() {
     ElMessage.info('没有可以撤回的操作')
   }
 }
-
-function addTextBoxDefault() {
-    const x = Math.round(estimatedCanvasWidth.value * 0.25)
-    const y = store.headerImage ? store.headerImage.height + 20 : 10
-    store.addTextBox(x, y, 200, 60)
-  }
-
 
 async function renderPreview() {
   activeRenderController?.abort()
