@@ -755,15 +755,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         style: createDefaultTextBoxStyle(),
       },
     ]
+    bumpRenderRevision()
   }
 
   function updateTextBox(id: string, patch: Partial<TextBox>) {
     textBoxes.value = textBoxes.value.map(tb => tb.id === id ? { ...tb, ...patch } : tb)
+    bumpRenderRevision()
   }
 
   function removeTextBox(id: string) {
     pushUndoSnapshot()
     textBoxes.value = textBoxes.value.filter(tb => tb.id !== id)
+    bumpRenderRevision()
   }
 
   function bumpRenderRevision() {

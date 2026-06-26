@@ -705,9 +705,9 @@ function handleUndo() {
   }
 }
 
-function addTextBoxAtCenter() {
+function addTextBoxDefault() {
     const x = Math.round(estimatedCanvasWidth.value * 0.25)
-    const y = 100
+    const y = store.headerImage ? store.headerImage.height + 20 : 10
     store.addTextBox(x, y, 200, 60)
   }
 
@@ -1563,34 +1563,81 @@ async function exportConfigFile() {
             <div v-for="tb in store.textBoxes" :key="tb.id" class="text-box-editor">
               <el-form label-position="top">
                 <el-form-item label="文字内容">
-                  <el-input v-model="tb.text" type="textarea" :rows="2" />
+                  <el-input
+                    :model-value="tb.text"
+                    type="textarea"
+                    :rows="2"
+                    @update:model-value="(val: string) => store.updateTextBox(tb.id, { text: val })"
+                  />
                 </el-form-item>
                 <div class="form-grid">
                   <el-form-item label="X">
-                    <el-input-number v-model="tb.x" :min="0" controls-position="right" />
+                    <el-input-number
+                      :model-value="tb.x"
+                      :min="0"
+                      controls-position="right"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { x: val as number })"
+                    />
                   </el-form-item>
                   <el-form-item label="Y">
-                    <el-input-number v-model="tb.y" :min="0" controls-position="right" />
+                    <el-input-number
+                      :model-value="tb.y"
+                      :min="0"
+                      controls-position="right"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { y: val as number })"
+                    />
                   </el-form-item>
                   <el-form-item label="宽度">
-                    <el-input-number v-model="tb.width" :min="10" controls-position="right" />
+                    <el-input-number
+                      :model-value="tb.width"
+                      :min="10"
+                      controls-position="right"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { width: val as number })"
+                    />
                   </el-form-item>
                   <el-form-item label="高度">
-                    <el-input-number v-model="tb.height" :min="10" controls-position="right" />
+                    <el-input-number
+                      :model-value="tb.height"
+                      :min="10"
+                      controls-position="right"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { height: val as number })"
+                    />
                   </el-form-item>
                 </div>
                 <el-form-item label="字号">
-                  <el-input-number v-model="tb.style.fontSize" :min="8" :max="200" controls-position="right" />
+                  <el-input-number
+                    :model-value="tb.style.fontSize"
+                    :min="8"
+                    :max="200"
+                    controls-position="right"
+                    @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { style: { ...tb.style, fontSize: val as number } })"
+                  />
                 </el-form-item>
                 <el-form-item label="颜色">
-                  <el-color-picker v-model="tb.style.color" />
+                  <el-color-picker
+                    :model-value="tb.style.color"
+                    @update:model-value="(val: string) => store.updateTextBox(tb.id, { style: { ...tb.style, color: val } })"
+                  />
                 </el-form-item>
                 <div style="display:flex;gap:8px;align-items:center">
-                  <el-checkbox v-model="tb.style.bold">加粗</el-checkbox>
-                  <el-checkbox v-model="tb.style.italic">斜体</el-checkbox>
+                  <el-checkbox
+                    :model-value="tb.style.bold"
+                    @update:model-value="(val: boolean) => store.updateTextBox(tb.id, { style: { ...tb.style, bold: val } })"
+                  >
+                    加粗
+                  </el-checkbox>
+                  <el-checkbox
+                    :model-value="tb.style.italic"
+                    @update:model-value="(val: boolean) => store.updateTextBox(tb.id, { style: { ...tb.style, italic: val } })"
+                  >
+                    斜体
+                  </el-checkbox>
                 </div>
                 <el-form-item label="对齐">
-                  <el-radio-group v-model="tb.style.textAlign">
+                  <el-radio-group
+                    :model-value="tb.style.textAlign"
+                    @update:model-value="(val: string) => store.updateTextBox(tb.id, { style: { ...tb.style, textAlign: val as 'left' | 'center' | 'right' } })"
+                  >
                     <el-radio value="left">左</el-radio>
                     <el-radio value="center">中</el-radio>
                     <el-radio value="right">右</el-radio>
@@ -1741,7 +1788,7 @@ async function exportConfigFile() {
               <span>{{ Math.round(previewScale * 100) }}%</span>
               <el-slider v-model="previewScale" :min="0.25" :max="1" :step="0.05" />
             </div>
-            <el-button :icon="Edit" @click="addTextBoxAtCenter">添加文本框</el-button>
+            <el-button :icon="Edit" @click="addTextBoxDefault">添加文本框</el-button>
             <el-button :icon="RefreshLeft" :disabled="!store.canUndo()" @click="handleUndo">撤回</el-button>
             <el-button :icon="Refresh" @click="store.resetSettings()">重置</el-button>
             <el-button v-if="isExporting && activeExportController" type="danger" plain @click="cancelExport">
