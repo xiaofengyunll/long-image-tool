@@ -375,7 +375,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       !areModuleDraftsEqual(appliedModules.value, modules.value) ||
       appliedModuleDecorationImage.value?.objectUrl !== moduleDecorationImage.value?.objectUrl
 
-    Object.assign(settings, cloneSettings(normalizedSettings))
+    // Only write to settings if values differ — avoids re-triggering the watch
+    if (!areSettingsEqual(settings, normalizedSettings)) {
+      Object.assign(settings, cloneSettings(normalizedSettings))
+    }
     Object.assign(appliedSettings, cloneSettings(normalizedSettings))
     appliedModules.value = cloneModules(modules.value)
     if (appliedModuleDecorationImage.value !== moduleDecorationImage.value) {
@@ -393,30 +396,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function applySettings() {
-    const normalizedSettings = normalizeImportedSettings(settings)
-    const shouldRefreshPreview =
-      !areRenderSettingsEqual(appliedSettings, normalizedSettings) ||
-      !areModuleDraftsEqual(appliedModules.value, modules.value) ||
-      appliedModuleDecorationImage.value?.objectUrl !== moduleDecorationImage.value?.objectUrl
-
-    Object.assign(settings, cloneSettings(normalizedSettings))
-    Object.assign(appliedSettings, cloneSettings(normalizedSettings))
-    appliedModules.value = cloneModules(modules.value)
-    if (appliedModuleDecorationImage.value !== moduleDecorationImage.value) {
-      releaseImageIfUnused(appliedModuleDecorationImage.value, moduleDecorationImage.value)
-      appliedModuleDecorationImage.value = moduleDecorationImage.value
-    }
-    if (shouldRefreshPreview) {
-      bumpRenderRevision()
-      progress.stage = 'rendering'
-      progress.percent = 5
-      progress.message = '配置已应用，正在渲染 Canvas 预览'
-    } else {
+    const shouldRefreshPreview = syncSettingsToApplied()
+    if (!shouldRefreshPreview) {
       progress.stage = 'ready'
       progress.percent = 100
       progress.message = '配置已应用'
     }
-
     return shouldRefreshPreview
   }
 
