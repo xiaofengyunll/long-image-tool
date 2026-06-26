@@ -18,13 +18,9 @@ export function screenToCanvas(
   }
 }
 
-interface TextBoxRect {
-  id: string
-  x: number
-  y: number
-  width: number
-  height: number
-}
+import type { TextBox } from '../types/textBox'
+
+type TextBoxRect = Pick<TextBox, 'id' | 'x' | 'y' | 'width' | 'height'>
 
 /**
  * Find the top-most text box at the given canvas coordinates.
