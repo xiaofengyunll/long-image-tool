@@ -59,7 +59,7 @@ describe('settings normalization', () => {
       { row: 2, ratio: 3 },
     ])
     expect(normalized.exportFormat).toBe('jpg')
-    expect(normalized.jpegQuality).toBe(0.92)
+    expect(normalized.jpegQuality).toBe(1)
     expect(normalized.exportPixelRatio).toBe(1)
     expect(normalized.targetFileSizeMb).toBe(20)
     expect(normalized.headerTransitionHeight).toBe(20)
@@ -153,7 +153,7 @@ describe('settings normalization', () => {
       titleFontName: DEFAULT_TITLE_FONT_NAME,
       exportScaleMode: 'auto',
       exportPixelRatio: 1,
-      jpegQuality: 0.92,
+      jpegQuality: 1,
       targetFileSizeEnabled: false,
       targetFileSizeMb: 20,
       headerTransitionEnabled: true,

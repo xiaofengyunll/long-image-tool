@@ -28,7 +28,7 @@ export type ImportedWorkspaceSettings = Partial<
 export const DEFAULT_TITLE_FONT = BUILT_IN_TITLE_FONTS[0]
 export const DEFAULT_TITLE_FONT_ID = DEFAULT_TITLE_FONT.id
 export const DEFAULT_TITLE_FONT_NAME = DEFAULT_TITLE_FONT.name
-export const DEFAULT_JPEG_QUALITY = 0.92
+export const DEFAULT_JPEG_QUALITY = 1
 
 const MODULE_BORDER_STYLES: ModuleBorderStyle[] = ['solid', 'dashed', 'dotted', 'none']
 const EXPORT_SCALE_MODES: ExportScaleMode[] = ['auto', 'original', 'compressed', 'custom']
