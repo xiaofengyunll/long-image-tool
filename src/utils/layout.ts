@@ -358,6 +358,8 @@ function computeImageRows(
           height: cropHeight,
         }
 
+        const borderEnabled = settings.imageBorderEnabled && settings.imageBorderStyle !== 'none' && settings.imageBorderWidth > 0
+
         return {
           image,
           rect,
@@ -366,6 +368,10 @@ function computeImageRows(
           radius: normalizeNumber(settings.imageRadius),
           rowNumber,
           columnNumber: imageIndex + 1,
+          borderEnabled,
+          borderColor: settings.imageBorderColor,
+          borderWidth: settings.imageBorderWidth,
+          borderStyle: settings.imageBorderStyle,
         }
       }),
     })

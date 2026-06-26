@@ -211,6 +211,17 @@ async function drawGridImage(context: CanvasRenderingContext2D, imageLayout: Ima
     rect.height,
   )
   context.restore()
+
+  if (imageLayout.borderEnabled) {
+    const borderRect = insetRect(rect, imageLayout.borderWidth / 2)
+    context.save()
+    context.strokeStyle = imageLayout.borderColor
+    context.lineWidth = imageLayout.borderWidth
+    context.setLineDash(getBorderLineDash(imageLayout.borderStyle, imageLayout.borderWidth))
+    roundedRect(context, borderRect, Math.max(0, imageLayout.radius - imageLayout.borderWidth / 2))
+    context.stroke()
+    context.restore()
+  }
 }
 
 function drawImage(context: CanvasRenderingContext2D, image: HTMLImageElement, rect: LayoutRect) {

@@ -71,6 +71,10 @@ export interface WorkspaceSettings extends TitleFontReference {
   imageWidth: number
   imageGap: number
   imageRadius: number
+  imageBorderEnabled: boolean
+  imageBorderColor: string
+  imageBorderWidth: number
+  imageBorderStyle: ModuleBorderStyle
   rowCropRatios: RowCropRatioRule[]
   exportFormat: 'png' | 'jpg'
   exportFileName: string
@@ -177,6 +181,10 @@ export interface ImageLayout {
   radius: number
   rowNumber: number
   columnNumber: number
+  borderEnabled: boolean
+  borderColor: string
+  borderWidth: number
+  borderStyle: ModuleBorderStyle
 }
 
 export interface ImageRowLayout {

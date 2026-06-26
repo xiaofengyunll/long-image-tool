@@ -1433,6 +1433,35 @@ async function exportConfigFile() {
                   <el-input-number v-model="settings.imageRadius" :min="0" :step="2" controls-position="right" />
                 </el-form-item>
               </div>
+              <el-form-item label="照片边框">
+                <el-switch v-model="settings.imageBorderEnabled" active-text="开启" inactive-text="关闭" />
+              </el-form-item>
+              <div v-if="settings.imageBorderEnabled" class="form-grid">
+                <el-form-item label="边框颜色">
+                  <div class="color-picker-field">
+                    <el-color-picker v-model="settings.imageBorderColor" show-alpha />
+                  </div>
+                </el-form-item>
+                <el-form-item label="边框宽度">
+                  <el-input-number
+                    v-model="settings.imageBorderWidth"
+                    :min="1"
+                    :max="20"
+                    :step="1"
+                    controls-position="right"
+                  />
+                </el-form-item>
+                <el-form-item label="边框样式">
+                  <el-select v-model="settings.imageBorderStyle" filterable>
+                    <el-option
+                      v-for="option in moduleBorderStyleOptions"
+                      :key="option.value"
+                      :label="option.label"
+                      :value="option.value"
+                    />
+                  </el-select>
+                </el-form-item>
+              </div>
               <div class="row-crop-panel">
                 <div class="row-crop-panel__header">
                   <div class="row-crop-panel__summary">

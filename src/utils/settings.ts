@@ -76,6 +76,10 @@ export const createDefaultSettings = (): WorkspaceSettings => ({
   imageWidth: 320,
   imageGap: 8,
   imageRadius: 6,
+  imageBorderEnabled: false,
+  imageBorderColor: '#d9e3ee',
+  imageBorderWidth: 1,
+  imageBorderStyle: 'solid',
   rowCropRatios: [],
   exportFormat: 'png',
   exportFileName: 'activity-long-image',
@@ -119,6 +123,10 @@ export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings =>
   imageWidth: settings.imageWidth,
   imageGap: settings.imageGap,
   imageRadius: settings.imageRadius,
+  imageBorderEnabled: settings.imageBorderEnabled,
+  imageBorderColor: settings.imageBorderColor,
+  imageBorderWidth: settings.imageBorderWidth,
+  imageBorderStyle: settings.imageBorderStyle,
   rowCropRatios: settings.rowCropRatios.map((rule) => ({ ...rule })),
   exportFormat: settings.exportFormat,
   exportFileName: settings.exportFileName,
@@ -169,6 +177,10 @@ export function areSettingsEqual(first: WorkspaceSettings, second: WorkspaceSett
     first.imageWidth === second.imageWidth &&
     first.imageGap === second.imageGap &&
     first.imageRadius === second.imageRadius &&
+    first.imageBorderEnabled === second.imageBorderEnabled &&
+    first.imageBorderColor === second.imageBorderColor &&
+    first.imageBorderWidth === second.imageBorderWidth &&
+    first.imageBorderStyle === second.imageBorderStyle &&
     areRowCropRatiosEqual(first.rowCropRatios, second.rowCropRatios) &&
     first.exportFormat === second.exportFormat &&
     first.exportFileName === second.exportFileName &&
@@ -213,6 +225,10 @@ export function areRenderSettingsEqual(first: WorkspaceSettings, second: Workspa
     first.imageWidth === second.imageWidth &&
     first.imageGap === second.imageGap &&
     first.imageRadius === second.imageRadius &&
+    first.imageBorderEnabled === second.imageBorderEnabled &&
+    first.imageBorderColor === second.imageBorderColor &&
+    first.imageBorderWidth === second.imageBorderWidth &&
+    first.imageBorderStyle === second.imageBorderStyle &&
     areRowCropRatiosEqual(first.rowCropRatios, second.rowCropRatios) &&
     first.headerTransitionEnabled === second.headerTransitionEnabled &&
     first.headerTransitionHeight === second.headerTransitionHeight &&
@@ -268,6 +284,10 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     imageWidth: nonNegativeNumberOrDefault(importedSettings.imageWidth, defaults.imageWidth),
     imageGap: nonNegativeNumberOrDefault(importedSettings.imageGap, defaults.imageGap),
     imageRadius: nonNegativeNumberOrDefault(importedSettings.imageRadius, defaults.imageRadius),
+    imageBorderEnabled: importedSettings.imageBorderEnabled === true,
+    imageBorderColor: stringOrDefault(importedSettings.imageBorderColor, defaults.imageBorderColor),
+    imageBorderWidth: nonNegativeNumberOrDefault(importedSettings.imageBorderWidth, defaults.imageBorderWidth),
+    imageBorderStyle: normalizeModuleBorderStyle(importedSettings.imageBorderStyle, defaults.imageBorderStyle),
     rowCropRatios: normalizeRowCropRatios(importedSettings.rowCropRatios),
     exportFormat: importedSettings.exportFormat === 'jpg' ? 'jpg' : 'png',
     exportFileName: stringOrDefault(importedSettings.exportFileName, defaults.exportFileName),
