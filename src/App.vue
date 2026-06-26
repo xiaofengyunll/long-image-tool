@@ -296,6 +296,8 @@ watch(isPsbTemplateDialogOpen, (isOpen) => {
 onMounted(() => {
   document.addEventListener('mousedown', handleDocumentMouseDown)
   document.addEventListener('keydown', handleDocumentKeydown)
+  const stage = document.querySelector('.preview-stage')
+  stage?.addEventListener('wheel', handlePreviewWheel, { passive: false })
   void loadLocalTitleFonts()
 })
 
@@ -305,6 +307,8 @@ onBeforeUnmount(() => {
   activeExportController.value?.abort()
   document.removeEventListener('mousedown', handleDocumentMouseDown)
   document.removeEventListener('keydown', handleDocumentKeydown)
+  const stage = document.querySelector('.preview-stage')
+  stage?.removeEventListener('wheel', handlePreviewWheel)
 })
 
 async function handleFileChange(event: Event, slot: ImportSlot) {
@@ -683,6 +687,25 @@ function handleDocumentKeydown(event: KeyboardEvent) {
     closePsbLayerContextMenu()
   }
 
+  // Ctrl+Plus/Minus/0 zoom — only when focus is not in an input
+  if (event.ctrlKey && !event.shiftKey && !event.metaKey) {
+    if (event.key === '=' || event.key === '+') {
+      event.preventDefault()
+      previewScale.value = Math.min(5, previewScale.value + 0.1)
+      return
+    }
+    if (event.key === '-') {
+      event.preventDefault()
+      previewScale.value = Math.max(0.1, previewScale.value - 0.1)
+      return
+    }
+    if (event.key === '0') {
+      event.preventDefault()
+      previewScale.value = 1
+      return
+    }
+  }
+
   // Ctrl+Z undo — only when focus is not in an input
   if (event.ctrlKey && !event.shiftKey && !event.metaKey && event.key === 'z') {
     const target = event.target as HTMLElement | null
@@ -696,6 +719,13 @@ function handleDocumentKeydown(event: KeyboardEvent) {
       handleUndo()
     }
   }
+}
+
+function handlePreviewWheel(event: WheelEvent) {
+  if (!event.ctrlKey) return
+  event.preventDefault()
+  const delta = -Math.sign(event.deltaY) * 0.05
+  previewScale.value = Math.max(0.1, Math.min(5, previewScale.value + delta))
 }
 
 function handleUndo() {
@@ -729,6 +759,7 @@ async function renderPreview() {
     await renderLongImageToCanvas(previewCanvas.value, longImageLayout.value, appliedSettings.value, {
       signal: controller.signal,
       batchSize: 8,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       onProgress: (percent, message) => store.updateRenderProgress(percent, message),
     })
 
@@ -1785,7 +1816,8 @@ async function exportConfigFile() {
           <div class="toolbar-actions">
             <div class="preview-zoom" aria-label="预览缩放">
               <span>{{ Math.round(previewScale * 100) }}%</span>
-              <el-slider v-model="previewScale" :min="0.25" :max="1" :step="0.05" />
+              <el-slider v-model="previewScale" :min="0.1" :max="5" :step="0.05" />
+              <el-button :icon="Refresh" size="small" @click="previewScale = 1" :disabled="previewScale === 1">100%</el-button>
             </div>
             <el-badge :value="localTitleFonts.length" :hidden="localTitleFonts.length === 0">
               <el-button :icon="Setting" @click="openFontManagerDialog">管理字体</el-button>
