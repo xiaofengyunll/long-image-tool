@@ -666,6 +666,10 @@ h2 {
   margin-bottom: 14px;
 }
 
+.settings-form .el-slider {
+  --el-slider-main-bg-color: #1f5f99;
+}
+
 .wide-action {
   width: 100%;
 }

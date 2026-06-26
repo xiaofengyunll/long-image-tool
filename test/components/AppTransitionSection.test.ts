@@ -44,7 +44,9 @@ describe('App transition settings section', () => {
 
     expect(wrapper.text()).toContain('底部处理目标高度（px）')
     expect(wrapper.text().match(/过渡高度（px）/g)).toHaveLength(1)
-    const inputs = wrapper.findAll('.transition-setting .el-input-number')
+    const inputs = wrapper
+      .findAllComponents({ name: 'ElSlider' })
+      .filter((input) => input.element.closest('.transition-setting'))
     expect(inputs).toHaveLength(2)
   })
 
@@ -56,7 +58,7 @@ describe('App transition settings section', () => {
     await nextTick()
 
     const inputs = wrapper
-      .findAllComponents({ name: 'ElInputNumber' })
+      .findAllComponents({ name: 'ElSlider' })
       .filter((input) => input.element.closest('.transition-setting'))
 
     expect(inputs).toHaveLength(2)
@@ -65,12 +67,12 @@ describe('App transition settings section', () => {
       [10, 100, 8],
     ])
 
-    inputs[0]!.vm.$emit('update:modelValue', 40)
+    inputs[0]!.vm.$emit('update:modelValue', 16)
     inputs[1]!.vm.$emit('update:modelValue', 64)
     await nextTick()
 
     expect(store.settings).toMatchObject({
-      headerTransitionHeight: 20,
+      headerTransitionHeight: 16,
       footerTransitionHeight: 64,
     })
     expect(store.hasPendingSettings).toBe(true)
@@ -81,7 +83,7 @@ describe('App transition settings section', () => {
 
     expect(store.appliedSettings).toMatchObject({
       headerTransitionEnabled: true,
-      headerTransitionHeight: 20,
+      headerTransitionHeight: 16,
       footerTransitionEnabled: true,
       footerTransitionHeight: 64,
     })

@@ -1183,10 +1183,10 @@ async function exportConfigFile() {
               </el-form-item>
               <div class="form-grid">
                 <el-form-item label="页面左边距">
-                  <el-input-number v-model="settings.padding.left" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.padding.left" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="页面右边距">
-                  <el-input-number v-model="settings.padding.right" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.padding.right" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
               </div>
             </el-form>
@@ -1200,15 +1200,15 @@ async function exportConfigFile() {
             <el-form label-position="top" class="settings-form">
               <div class="form-grid">
                 <el-form-item label="头图与模块间距">
-                  <el-input-number v-model="settings.headerModuleGap" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.headerModuleGap" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="模块与尾图间距">
-                  <el-input-number v-model="settings.moduleFooterGap" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.moduleFooterGap" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
               </div>
               <div class="form-grid">
                 <el-form-item label="模块间距">
-                  <el-input-number v-model="settings.moduleGap" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.moduleGap" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="模块圆角">
                   <div style="display:flex;align-items:center;gap:8px">
@@ -1268,13 +1268,7 @@ async function exportConfigFile() {
                   </div>
                 </el-form-item>
                 <el-form-item label="边框宽度">
-                  <el-input-number
-                    v-model="settings.moduleBorderWidth"
-                    :min="0"
-                    :max="40"
-                    :step="1"
-                    controls-position="right"
-                  />
+                  <el-slider v-model="settings.moduleBorderWidth" :min="0" :max="40" :step="1" show-input />
                 </el-form-item>
                 <el-form-item label="边框样式">
                   <el-select v-model="settings.moduleBorderStyle" filterable>
@@ -1305,30 +1299,30 @@ async function exportConfigFile() {
               </template>
               <div class="form-grid">
                 <el-form-item label="模块上内边距">
-                  <el-input-number v-model="settings.modulePadding.top" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.modulePadding.top" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="模块右内边距">
-                  <el-input-number v-model="settings.modulePadding.right" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.modulePadding.right" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="模块下内边距">
-                  <el-input-number v-model="settings.modulePadding.bottom" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.modulePadding.bottom" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="模块左内边距">
-                  <el-input-number v-model="settings.modulePadding.left" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.modulePadding.left" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
               </div>
               <div class="form-grid">
                 <el-form-item label="尾部上内边距">
-                  <el-input-number v-model="settings.footerPadding.top" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.footerPadding.top" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="尾部右内边距">
-                  <el-input-number v-model="settings.footerPadding.right" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.footerPadding.right" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="尾部下内边距">
-                  <el-input-number v-model="settings.footerPadding.bottom" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.footerPadding.bottom" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="尾部左内边距">
-                  <el-input-number v-model="settings.footerPadding.left" :min="0" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.footerPadding.left" :min="0" :max="200" :step="4" show-input />
                 </el-form-item>
               </div>
               <el-form-item label="尾图区域背景色">
@@ -1388,13 +1382,13 @@ async function exportConfigFile() {
             <el-form label-position="top" class="settings-form">
               <div class="form-grid">
                 <el-form-item label="标题高度">
-                  <el-input-number v-model="settings.titleHeight" :min="32" :step="4" controls-position="right" />
+                  <el-slider v-model="settings.titleHeight" :min="32" :max="200" :step="4" show-input />
                 </el-form-item>
                 <el-form-item label="标题圆角">
-                  <el-input-number v-model="settings.titleRadius" :min="0" :step="2" controls-position="right" />
+                  <el-slider v-model="settings.titleRadius" :min="0" :max="120" :step="2" show-input />
                 </el-form-item>
                 <el-form-item label="标题字号">
-                  <el-input-number v-model="settings.titleFontSize" :min="12" :step="1" controls-position="right" />
+                  <el-slider v-model="settings.titleFontSize" :min="12" :max="120" :step="1" show-input />
                 </el-form-item>
               </div>
               <el-form-item label="标题字体">
@@ -1459,13 +1453,7 @@ async function exportConfigFile() {
                 </div>
                 <div v-if="settings.headerTransitionEnabled" class="form-grid">
                   <el-form-item label="底部处理目标高度（px）">
-                    <el-input-number
-                      v-model="settings.headerTransitionHeight"
-                      :min="8"
-                      :max="20"
-                      :step="2"
-                      controls-position="right"
-                    />
+                    <el-slider v-model="settings.headerTransitionHeight" :min="8" :max="20" :step="2" show-input />
                   </el-form-item>
                 </div>
               </div>
@@ -1476,13 +1464,7 @@ async function exportConfigFile() {
                 </div>
                 <div v-if="settings.footerTransitionEnabled" class="form-grid">
                   <el-form-item label="过渡高度（px）">
-                    <el-input-number
-                      v-model="settings.footerTransitionHeight"
-                      :min="10"
-                      :max="100"
-                      :step="8"
-                      controls-position="right"
-                    />
+                    <el-slider v-model="settings.footerTransitionHeight" :min="10" :max="100" :step="8" show-input />
                   </el-form-item>
                 </div>
               </div>
@@ -1501,13 +1483,13 @@ async function exportConfigFile() {
                   <el-input-number v-model="settings.columns" :min="1" :max="6" controls-position="right" />
                 </el-form-item>
                 <el-form-item label="图片宽度">
-                  <el-input-number v-model="settings.imageWidth" :min="120" :step="20" controls-position="right" />
+                  <el-slider v-model="settings.imageWidth" :min="120" :max="1200" :step="20" show-input />
                 </el-form-item>
                 <el-form-item label="图片间距">
-                  <el-input-number v-model="settings.imageGap" :min="0" :step="2" controls-position="right" />
+                  <el-slider v-model="settings.imageGap" :min="0" :max="100" :step="2" show-input />
                 </el-form-item>
                 <el-form-item label="图片圆角">
-                  <el-input-number v-model="settings.imageRadius" :min="0" :step="2" controls-position="right" />
+                  <el-slider v-model="settings.imageRadius" :min="0" :max="80" :step="2" show-input />
                 </el-form-item>
               </div>
               <el-form-item label="照片边框">
@@ -1729,23 +1711,10 @@ async function exportConfigFile() {
                 </div>
               </el-form-item>
               <el-form-item v-if="settings.exportScaleMode === 'custom'" label="自定义导出倍率">
-                <el-input-number
-                  v-model="settings.exportPixelRatio"
-                  :min="0.5"
-                  :max="4"
-                  :step="0.1"
-                  controls-position="right"
-                />
+                <el-slider v-model="settings.exportPixelRatio" :min="0.5" :max="4" :step="0.1" show-input />
               </el-form-item>
               <el-form-item v-if="settings.exportFormat === 'jpg'" label="JPG 质量">
-                <el-input-number
-                  v-model="settings.jpegQuality"
-                  :min="0.6"
-                  :max="1"
-                  :step="0.01"
-                  :precision="2"
-                  controls-position="right"
-                />
+                <el-slider v-model="settings.jpegQuality" :min="0.6" :max="1" :step="0.01" show-input />
               </el-form-item>
               <el-alert
                 v-else
@@ -1775,13 +1744,7 @@ async function exportConfigFile() {
                     </span>
                   </span>
                 </template>
-                <el-input-number
-                  v-model="settings.targetFileSizeMb"
-                  :min="1"
-                  :max="200"
-                  :step="1"
-                  controls-position="right"
-                />
+                <el-slider v-model="settings.targetFileSizeMb" :min="1" :max="200" :step="1" show-input />
               </el-form-item>
               <el-form-item label="导出文件名">
                 <el-input v-model="settings.exportFileName" placeholder="activity-long-image" />
