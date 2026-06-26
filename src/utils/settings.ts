@@ -281,7 +281,7 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     headerTransitionHeight: numberInRangeOrDefault(importedSettings.headerTransitionHeight, 8, 20, defaults.headerTransitionHeight),
     footerTransitionEnabled: importedSettings.footerTransitionEnabled === true,
     footerTransitionHeight: numberInRangeOrDefault(importedSettings.footerTransitionHeight, 10, 100, defaults.footerTransitionHeight),
-    footerImageScale: numberInRangeOrDefault(importedSettings.footerImageScale, 0.1, 10, defaults.footerImageScale),
+    footerImageScale: numberInRangeOrDefault(importedSettings.footerImageScale, 0.1, 3, defaults.footerImageScale),
   })
 }
 

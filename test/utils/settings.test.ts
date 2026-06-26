@@ -41,7 +41,6 @@ describe('settings normalization', () => {
       exportPixelRatio: 9,
       targetFileSizeMb: 0,
       headerTransitionHeight: 300,
-      headerTransitionBlur: 16,
     })
 
     expect(normalized.backgroundColor).toBe('#f5f7fb')
@@ -64,7 +63,6 @@ describe('settings normalization', () => {
     expect(normalized.exportPixelRatio).toBe(1)
     expect(normalized.targetFileSizeMb).toBe(20)
     expect(normalized.headerTransitionHeight).toBe(20)
-    expect(normalized.headerTransitionBlur).toBe(16)
   })
 
   it('converts object and array row crop formats with last duplicate taking precedence', () => {
@@ -158,13 +156,12 @@ describe('settings normalization', () => {
       jpegQuality: 0.92,
       targetFileSizeEnabled: false,
       targetFileSizeMb: 20,
-      headerTransitionEnabled: false,
+      headerTransitionEnabled: true,
       headerTransitionHeight: 20,
-      headerTransitionBlur: 8,
       footerTransitionEnabled: false,
       footerTransitionHeight: 20,
-      footerTransitionBlur: 8,
       footerBackgroundColor: null,
+      footerImageScale: 1,
     })
 
     const cloned = cloneSettings(defaults)
@@ -176,18 +173,28 @@ describe('settings normalization', () => {
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
 
     cloned.targetFileSizeEnabled = false
-    cloned.headerTransitionBlur = 20
-    expect(areSettingsEqual(defaults, cloned)).toBe(false)
-    expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
-
-    cloned.headerTransitionBlur = defaults.headerTransitionBlur
     cloned.footerBackgroundColor = '#123456'
     expect(areSettingsEqual(defaults, cloned)).toBe(false)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(false)
 
     cloned.footerBackgroundColor = defaults.footerBackgroundColor
-    cloned.headerTransitionEnabled = true
+    cloned.headerTransitionEnabled = false
     expect(areSettingsEqual(defaults, cloned)).toBe(false)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(false)
+  })
+
+  it('normalizes out-of-range footerImageScale to default', () => {
+    expect(normalizeImportedSettings({ footerImageScale: -1 }).footerImageScale).toBe(1)
+    expect(normalizeImportedSettings({ footerImageScale: 0 }).footerImageScale).toBe(1)
+    expect(normalizeImportedSettings({ footerImageScale: 0.05 }).footerImageScale).toBe(1)
+    expect(normalizeImportedSettings({ footerImageScale: 5 }).footerImageScale).toBe(1)
+    expect(normalizeImportedSettings({ footerImageScale: 10 }).footerImageScale).toBe(1)
+  })
+
+  it('accepts valid footerImageScale values within range', () => {
+    expect(normalizeImportedSettings({ footerImageScale: 0.1 }).footerImageScale).toBe(0.1)
+    expect(normalizeImportedSettings({ footerImageScale: 1 }).footerImageScale).toBe(1)
+    expect(normalizeImportedSettings({ footerImageScale: 2 }).footerImageScale).toBe(2)
+    expect(normalizeImportedSettings({ footerImageScale: 3 }).footerImageScale).toBe(3)
   })
 })
