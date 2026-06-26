@@ -1718,95 +1718,95 @@ async function exportConfigFile() {
             </el-form>
           </section>
 
-          <section v-if="store.textBoxes.length > 0" class="section-block">
+          <section v-if="editingTextBoxId && editingTextBox" class="section-block">
             <div class="section-title">
               <el-icon><Edit /></el-icon>
-              <h2>文本框 ({{ store.textBoxes.length }})</h2>
+              <h2>文本框设置</h2>
             </div>
-            <div v-for="tb in store.textBoxes" :key="tb.id" class="text-box-editor" :class="{ 'is-editing': editingTextBoxId === tb.id }">
+            <div class="text-box-editor is-editing">
               <el-form label-position="top">
                 <el-form-item label="文字内容">
                   <el-input
-                    :model-value="tb.text"
+                    :model-value="editingTextBox!.text"
                     type="textarea"
                     :rows="2"
-                    @update:model-value="(val: string) => store.updateTextBox(tb.id, { text: val })"
+                    @update:model-value="(val: string) => store.updateTextBox(editingTextBox!.id, { text: val })"
                   />
                 </el-form-item>
                 <div class="form-grid">
                   <el-form-item label="X">
                     <el-input-number
-                      :model-value="tb.x"
+                      :model-value="editingTextBox!.x"
                       :min="0"
                       controls-position="right"
-                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { x: val as number })"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(editingTextBox!.id, { x: val as number })"
                     />
                   </el-form-item>
                   <el-form-item label="Y">
                     <el-input-number
-                      :model-value="tb.y"
+                      :model-value="editingTextBox!.y"
                       :min="0"
                       controls-position="right"
-                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { y: val as number })"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(editingTextBox!.id, { y: val as number })"
                     />
                   </el-form-item>
                   <el-form-item label="宽度">
                     <el-input-number
-                      :model-value="tb.width"
+                      :model-value="editingTextBox!.width"
                       :min="10"
                       controls-position="right"
-                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { width: val as number })"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(editingTextBox!.id, { width: val as number })"
                     />
                   </el-form-item>
                   <el-form-item label="高度">
                     <el-input-number
-                      :model-value="tb.height"
+                      :model-value="editingTextBox!.height"
                       :min="10"
                       controls-position="right"
-                      @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { height: val as number })"
+                      @update:model-value="(val: number | undefined) => store.updateTextBox(editingTextBox!.id, { height: val as number })"
                     />
                   </el-form-item>
                 </div>
                 <el-form-item label="字号">
                   <el-input-number
-                    :model-value="tb.style.fontSize"
+                    :model-value="editingTextBox!.style.fontSize"
                     :min="8"
                     :max="200"
                     controls-position="right"
-                    @update:model-value="(val: number | undefined) => store.updateTextBox(tb.id, { style: { ...tb.style, fontSize: val as number } })"
+                    @update:model-value="(val: number | undefined) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, fontSize: val as number } })"
                   />
                 </el-form-item>
                 <el-form-item label="颜色">
                   <el-color-picker
-                    :model-value="tb.style.color"
-                    @update:model-value="(val: string | null) => store.updateTextBox(tb.id, { style: { ...tb.style, color: val || '#20242a' } })"
+                    :model-value="editingTextBox!.style.color"
+                    @update:model-value="(val: string | null) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, color: val || '#20242a' } })"
                   />
                 </el-form-item>
                 <div style="display:flex;gap:8px;align-items:center">
                   <el-checkbox
-                    :model-value="tb.style.bold"
-                    @update:model-value="(val: any) => store.updateTextBox(tb.id, { style: { ...tb.style, bold: Boolean(val) } })"
+                    :model-value="editingTextBox!.style.bold"
+                    @update:model-value="(val: any) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, bold: Boolean(val) } })"
                   >
                     加粗
                   </el-checkbox>
                   <el-checkbox
-                    :model-value="tb.style.italic"
-                    @update:model-value="(val: any) => store.updateTextBox(tb.id, { style: { ...tb.style, italic: Boolean(val) } })"
+                    :model-value="editingTextBox!.style.italic"
+                    @update:model-value="(val: any) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, italic: Boolean(val) } })"
                   >
                     斜体
                   </el-checkbox>
                 </div>
                 <el-form-item label="对齐">
                   <el-radio-group
-                    :model-value="tb.style.textAlign"
-                    @update:model-value="(val: any) => store.updateTextBox(tb.id, { style: { ...tb.style, textAlign: val as TextBoxStyle['textAlign'] } })"
+                    :model-value="editingTextBox!.style.textAlign"
+                    @update:model-value="(val: any) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, textAlign: val as TextBoxStyle['textAlign'] } })"
                   >
                     <el-radio value="left">左</el-radio>
                     <el-radio value="center">中</el-radio>
                     <el-radio value="right">右</el-radio>
                   </el-radio-group>
                 </el-form-item>
-                <el-button type="danger" plain :icon="Delete" @click="store.removeTextBox(tb.id)">
+                <el-button type="danger" plain :icon="Delete" @click="store.removeTextBox(editingTextBox!.id); editingTextBoxId = null">
                   删除文本框
                 </el-button>
               </el-form>
