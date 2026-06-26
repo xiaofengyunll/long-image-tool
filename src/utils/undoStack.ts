@@ -27,7 +27,6 @@ export function createUndoStack(config: UndoStackConfig = {}) {
 
   function pop(): UndoSnapshot | null {
     if (stack.length <= 1) {
-      if (stack.length === 0) return null
       return null
     }
     return stack.pop() ?? null

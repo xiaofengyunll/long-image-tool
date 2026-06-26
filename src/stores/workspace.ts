@@ -146,6 +146,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         objectUrl,
       }
 
+      pushUndoSnapshot()
+
       if (slot === 'header') {
         releaseTemplateImage(headerImage.value)
         headerImage.value = image
@@ -159,7 +161,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         count: 1,
         updatedAt: formatTime(),
       }
-      pushUndoSnapshot()
       bumpRenderRevision()
 
       progress.stage = hasRequiredImages.value ? 'ready' : 'importing'
@@ -262,6 +263,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         ? await configPayloadToTemplateImage(config.moduleHeaderDecorationImage)
         : null
 
+      pushUndoSnapshot()
       releaseUniqueImages([
         headerImage.value,
         footerImage.value,
@@ -538,6 +540,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         objectUrl,
       }
 
+      pushUndoSnapshot()
       releaseImageIfUnused(moduleDecorationImage.value, appliedModuleDecorationImage.value)
       moduleDecorationImage.value = image
       progress.stage = 'ready'
@@ -732,9 +735,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         title: m.title,
         images: m.images.map((img) => img.id),
       })),
-      headerImageUrl: headerImage.value?.objectUrl ?? null,
-      footerImageUrl: footerImage.value?.objectUrl ?? null,
-      decorationImageUrl: moduleDecorationImage.value?.objectUrl ?? null,
+      headerImage: headerImage.value ? { ...headerImage.value } : null,
+      footerImage: footerImage.value ? { ...footerImage.value } : null,
+      decorationImage: moduleDecorationImage.value ? { ...moduleDecorationImage.value } : null,
     })
   }
 
@@ -750,11 +753,44 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const state = JSON.parse(snapshot.data)
       Object.assign(settings, cloneSettings(state.settings))
       Object.assign(appliedSettings, cloneSettings(state.settings))
-      modules.value = state.modules.map((m: any) => {
-        const existing = modules.value.find((x) => x.id === m.id)
-        return existing ? { ...existing, order: m.order, title: m.title } : existing
-      })
+      modules.value = state.modules
+        .map((m: any) => {
+          const existing = modules.value.find((x) => x.id === m.id)
+          return existing ? { ...existing, order: m.order, title: m.title } : null
+        })
+        .filter(Boolean)
       appliedModules.value = cloneModules(modules.value)
+
+      // Restore header image
+      if (state.headerImage && state.headerImage.objectUrl !== headerImage.value?.objectUrl) {
+        releaseTemplateImage(headerImage.value)
+        headerImage.value = state.headerImage
+      } else if (!state.headerImage && headerImage.value) {
+        releaseTemplateImage(headerImage.value)
+        headerImage.value = null
+      }
+
+      // Restore footer image
+      if (state.footerImage && state.footerImage.objectUrl !== footerImage.value?.objectUrl) {
+        releaseTemplateImage(footerImage.value)
+        footerImage.value = state.footerImage
+      } else if (!state.footerImage && footerImage.value) {
+        releaseTemplateImage(footerImage.value)
+        footerImage.value = null
+      }
+
+      // Restore decoration image
+      if (state.decorationImage && state.decorationImage.objectUrl !== moduleDecorationImage.value?.objectUrl) {
+        releaseImageIfUnused(moduleDecorationImage.value, appliedModuleDecorationImage.value)
+        moduleDecorationImage.value = state.decorationImage
+      } else if (!state.decorationImage && moduleDecorationImage.value) {
+        releaseImageIfUnused(moduleDecorationImage.value, appliedModuleDecorationImage.value)
+        moduleDecorationImage.value = null
+      }
+
+      moduleCount.value = modules.value.length
+      imageCount.value = modules.value.reduce((sum, m) => sum + m.images.length, 0)
+
       bumpRenderRevision()
       return true
     } catch {
