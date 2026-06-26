@@ -133,10 +133,8 @@
 
 - `headerTransitionEnabled`
 - `headerTransitionHeight`
-- `headerTransitionBlur`
 - `footerTransitionEnabled`
 - `footerTransitionHeight`
-- `footerTransitionBlur`
 
 Canvas 渲染方案：
 

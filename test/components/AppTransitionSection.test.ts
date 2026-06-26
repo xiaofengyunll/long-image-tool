@@ -27,22 +27,23 @@ function mountApp() {
 }
 
 describe('App transition settings section', () => {
-  it('keeps transitions disabled by default and exposes bounded controls when enabled', async () => {
+  it('enables natural header blending by default and exposes bounded controls', async () => {
     const { wrapper, store } = mountApp()
 
     expect(wrapper.text()).toContain('头尾过渡')
-    expect(wrapper.text()).toContain('头图下方过渡')
+    expect(wrapper.text()).toContain('头图底部自然衔接')
     expect(wrapper.text()).toContain('尾图上方过渡')
-    expect(wrapper.text()).toContain('过渡区域严格限制为 10–100px，默认 20px')
+    expect(wrapper.text()).toContain('导入头图后默认开启')
+    expect(wrapper.text()).toContain('逐步融合至页面背景色')
     expect(wrapper.text()).not.toContain('Canvas filter')
     expect(wrapper.text()).not.toContain('虚化强度范围')
     expect(wrapper.text()).not.toContain('虚化强度（px）')
 
-    store.settings.headerTransitionEnabled = true
     store.settings.footerTransitionEnabled = true
     await nextTick()
 
-    expect(wrapper.text().match(/过渡高度（px）/g)).toHaveLength(2)
+    expect(wrapper.text()).toContain('底部处理目标高度（px）')
+    expect(wrapper.text().match(/过渡高度（px）/g)).toHaveLength(1)
     const inputs = wrapper.findAll('.transition-setting .el-input-number')
     expect(inputs).toHaveLength(2)
   })
@@ -60,7 +61,7 @@ describe('App transition settings section', () => {
 
     expect(inputs).toHaveLength(2)
     expect(inputs.map((input) => [input.props('min'), input.props('max'), input.props('step')])).toEqual([
-      [10, 100, 8],
+      [8, 20, 2],
       [10, 100, 8],
     ])
 
@@ -69,20 +70,18 @@ describe('App transition settings section', () => {
     await nextTick()
 
     expect(store.settings).toMatchObject({
-      headerTransitionHeight: 40,
+      headerTransitionHeight: 20,
       footerTransitionHeight: 64,
     })
     expect(store.hasPendingSettings).toBe(true)
 
     const revisionBeforeApply = store.renderRevision
-    const applyButton = wrapper.findAll('button').find((button) => button.text().includes('应用配置'))
-    expect(applyButton).toBeTruthy()
-    await applyButton!.trigger('click')
+    store.syncSettingsToApplied()
     await nextTick()
 
     expect(store.appliedSettings).toMatchObject({
       headerTransitionEnabled: true,
-      headerTransitionHeight: 40,
+      headerTransitionHeight: 20,
       footerTransitionEnabled: true,
       footerTransitionHeight: 64,
     })

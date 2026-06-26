@@ -69,7 +69,6 @@ const {
   psbImport,
   renderRevision,
   settings,
-  hasPendingSettings,
 } = storeToRefs(store)
 
 interface PsbLayerTreeNode extends PsbLayerNode {
@@ -264,6 +263,18 @@ const canvasElementStyle = computed(() => ({
 let activeRenderController: AbortController | null = null
 const activeExportController = ref<AbortController | null>(null)
 let renderSequence = 0
+let settingsSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(
+  [settings, modules, moduleDecorationImage],
+  () => {
+    if (settingsSyncTimer) clearTimeout(settingsSyncTimer)
+    settingsSyncTimer = setTimeout(() => {
+      store.syncSettingsToApplied()
+    }, 150)
+  },
+  { deep: true },
+)
 
 watch(
   () => [renderRevision.value, estimatedCanvasWidth.value, estimatedCanvasHeight.value, hasRenderablePreview.value] as const,
@@ -286,6 +297,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (settingsSyncTimer) clearTimeout(settingsSyncTimer)
   activeRenderController?.abort()
   activeExportController.value?.abort()
   document.removeEventListener('mousedown', handleDocumentMouseDown)
@@ -669,10 +681,6 @@ function handleDocumentKeydown(event: KeyboardEvent) {
   }
 }
 
-function applySettings() {
-  const willRefreshPreview = store.applySettings()
-  ElMessage.success(willRefreshPreview ? '配置已应用到 Canvas 预览' : '配置已应用')
-}
 
 async function renderPreview() {
   activeRenderController?.abort()
@@ -1587,9 +1595,7 @@ async function exportConfigFile() {
               <span>{{ Math.round(previewScale * 100) }}%</span>
               <el-slider v-model="previewScale" :min="0.25" :max="1" :step="0.05" />
             </div>
-            <el-tag v-if="hasPendingSettings" type="warning" effect="light">有未应用配置</el-tag>
             <el-button :icon="Refresh" @click="store.resetSettings()">重置</el-button>
-            <el-button type="primary" :icon="Setting" @click="applySettings">应用配置</el-button>
             <el-button v-if="isExporting && activeExportController" type="danger" plain @click="cancelExport">
               取消导出
             </el-button>

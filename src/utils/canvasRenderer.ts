@@ -15,19 +15,21 @@ export interface RenderLongImageResult {
 
 const imageCache = new Map<string, HTMLImageElement>()
 const DEFAULT_BATCH_SIZE = 8
-const EDGE_SAMPLE_WIDTH = 64
-const EDGE_SAMPLE_HEIGHT = 4
-const ATMOSPHERE_SAMPLE_HEIGHT = 80
-const ATMOSPHERE_TINY_WIDTH = 32
-const ATMOSPHERE_TINY_HEIGHT = 6
-const ATMOSPHERE_BLUR_RADIUS = 12
-const OFFSET_MAX_RATIO = 0.15
+const EDGE_SAMPLE_HEIGHT = 32
+const EDGE_BOUNDARY_INTRUSION = 3
+const EDGE_BOUNDARY_OFFSET_MAX = 3
+const EDGE_HORIZONTAL_DIFFUSION_MAX = 8
+const EDGE_VERTICAL_DIFFUSION_MAX = 2
+const EDGE_ROW_DRIFT_MAX = 7
 const OFFSET_CONTROL_SPACING_MIN = 40
 const OFFSET_CONTROL_SPACING_MAX = 120
 const OFFSET_SEED_MULTIPLIER = 48271
-const INTRUSION_RATIO = 0.15
-const MIN_SAMPLE_ALPHA = 16
 const TEMPLATE_TRANSITION_OVERLAP = 1
+const MIN_HEADER_BACKGROUND_BLEND = 0.62
+const MAX_HEADER_BACKGROUND_BLEND = 0.88
+const HEADER_BLEND_EASE_OUT_POWER = 1.6
+const HEADER_BLEND_RANDOM_OFFSET = 0.55
+const HEADER_BACKGROUND_SEAL_START = 0.58
 
 export interface RgbaColor {
   red: number
@@ -68,7 +70,7 @@ export async function renderLongImageToCanvas(
     const image = await loadCanvasImage(layout.header.image.objectUrl, options.signal)
     drawImage(context, image, layout.header.rect)
     if (layout.headerTransitionRect) {
-      drawTemplateEdgeTransition(context, image, layout.headerTransitionRect, 'header', settings.backgroundColor)
+      blendHeaderBottom(context, layout.headerTransitionRect, settings.backgroundColor, pixelRatio)
     }
   }
   options.onProgress?.(18, '正在绘制头部模板')
@@ -215,6 +217,90 @@ function drawImage(context: CanvasRenderingContext2D, image: HTMLImageElement, r
   context.drawImage(image, rect.x, rect.y, rect.width, rect.height)
 }
 
+export function blendHeaderBottom(
+  context: CanvasRenderingContext2D,
+  rect: LayoutRect,
+  backgroundColor: string,
+  pixelRatio = 1,
+) {
+  const ratio = normalizePixelRatio(pixelRatio)
+  const x = Math.max(0, Math.floor(normalizeNonNegativeNumber(rect.x) * ratio))
+  const y = Math.max(0, Math.floor(normalizeNonNegativeNumber(rect.y) * ratio))
+  const width = Math.min(context.canvas.width - x, Math.ceil(normalizeNonNegativeNumber(rect.width) * ratio))
+  const height = Math.min(context.canvas.height - y, Math.ceil(normalizeNonNegativeNumber(rect.height) * ratio))
+  if (width <= 0 || height <= 0) {
+    return
+  }
+
+  const background = resolveCanvasColor(backgroundColor)
+  if (!background) {
+    return
+  }
+
+  try {
+    const imageData = context.getImageData(x, y, width, height)
+    imageData.data.set(createHeaderBottomBlendPixels(imageData.data, background, width, height))
+    context.putImageData(imageData, x, y)
+  } catch {
+    // Preserve the original header when pixel access is unavailable.
+  }
+}
+
+export function createHeaderBottomBlendPixels(
+  sourcePixels: Uint8ClampedArray,
+  background: RgbaColor,
+  width: number,
+  height: number,
+) {
+  const outputWidth = Math.max(1, Math.floor(width))
+  const outputHeight = Math.max(1, Math.floor(height))
+  const expectedLength = outputWidth * outputHeight * 4
+  const pixels = new Uint8ClampedArray(expectedLength)
+  pixels.set(sourcePixels.slice(0, expectedLength))
+  const offsets = generateOffsetCurve(outputWidth, HEADER_BLEND_RANDOM_OFFSET)
+  const maxBlend = getAdaptiveHeaderBlendStrength(pixels, background)
+
+  for (let y = 0; y < outputHeight; y += 1) {
+    for (let x = 0; x < outputWidth; x += 1) {
+      const offset = offsets[x]!
+      const progress = outputHeight <= 1
+        ? 1
+        : Math.min(1, Math.max(0, (y - offset) / Math.max(1, outputHeight - 1 - offset)))
+      const adaptiveBlend = easeOut(progress, HEADER_BLEND_EASE_OUT_POWER) * maxBlend
+      const backgroundSeal = smoothStep(
+        (progress - HEADER_BACKGROUND_SEAL_START) / (1 - HEADER_BACKGROUND_SEAL_START),
+      )
+      const blend = adaptiveBlend + (1 - adaptiveBlend) * backgroundSeal
+      const index = (y * outputWidth + x) * 4
+      pixels[index] = mixChannel(pixels[index]!, background.red, blend)
+      pixels[index + 1] = mixChannel(pixels[index + 1]!, background.green, blend)
+      pixels[index + 2] = mixChannel(pixels[index + 2]!, background.blue, blend)
+    }
+  }
+
+  return pixels
+}
+
+function getAdaptiveHeaderBlendStrength(pixels: Uint8ClampedArray, background: RgbaColor) {
+  let distance = 0
+  let weight = 0
+  for (let index = 0; index < pixels.length; index += 4) {
+    const alpha = (pixels[index + 3] ?? 0) / 255
+    if (alpha === 0) {
+      continue
+    }
+    const redDistance = (pixels[index] ?? 0) - background.red
+    const greenDistance = (pixels[index + 1] ?? 0) - background.green
+    const blueDistance = (pixels[index + 2] ?? 0) - background.blue
+    distance += Math.sqrt(redDistance ** 2 + greenDistance ** 2 + blueDistance ** 2) * alpha
+    weight += alpha
+  }
+
+  const normalizedDistance = weight === 0 ? 0 : Math.min(1, distance / weight / Math.sqrt(3 * 255 ** 2))
+  return MIN_HEADER_BACKGROUND_BLEND +
+    (MAX_HEADER_BACKGROUND_BLEND - MIN_HEADER_BACKGROUND_BLEND) * smoothStep(normalizedDistance)
+}
+
 export function drawTemplateEdgeTransition(
   context: CanvasRenderingContext2D,
   image: CanvasImageSource,
@@ -236,17 +322,15 @@ export function drawTemplateEdgeTransition(
       throw new Error('无法解析背景颜色')
     }
 
-    const intrusionHeight = Math.max(1, Math.ceil(rectHeight * INTRUSION_RATIO))
+    const intrusionHeight = Math.min(EDGE_BOUNDARY_INTRUSION, Math.ceil(rectHeight))
     const transitionWidth = Math.max(1, Math.ceil(rectWidth))
     const totalFadeHeight = rectHeight + intrusionHeight
 
-    // Header: extend upward into the header image so the overlay fades in.
-    // Footer: extend downward into the footer image so the overlay fades out.
     const drawY = type === 'header' ? rect.y - intrusionHeight : rect.y
 
-    const atmosphereLayer = extractColorAtmosphereLayer(image, type, transitionWidth, rectHeight)
-    if (!atmosphereLayer) {
-      throw new Error('无法提取颜色氛围')
+    const edgeLayer = extractTemplateEdgeLayer(image, type, transitionWidth)
+    if (!edgeLayer) {
+      throw new Error('无法提取模板边缘')
     }
 
     const transitionCanvas = document.createElement('canvas')
@@ -254,10 +338,10 @@ export function drawTemplateEdgeTransition(
     transitionCanvas.height = totalFadeHeight
     const transitionContext = transitionCanvas.getContext('2d')
     if (!transitionContext) {
-      throw new Error('无法创建交叉淡化 Canvas')
+      throw new Error('无法创建边界延展 Canvas')
     }
-    const pixels = createCrossFadeTransitionPixels(
-      atmosphereLayer,
+    const pixels = createEdgeExtensionPixels(
+      edgeLayer,
       background,
       transitionWidth,
       rectHeight,
@@ -268,13 +352,12 @@ export function drawTemplateEdgeTransition(
     transitionContext.putImageData(new ImageData(pixels, transitionWidth, totalFadeHeight), 0, 0)
     context.drawImage(transitionCanvas, rect.x, drawY, rectWidth, totalFadeHeight)
   } catch {
-    const edgeColor = extractTemplateEdgeColor(image, type, backgroundColor)
-    drawBodyTransition(context, rect, type, edgeColor, backgroundColor)
+    drawSolidRect(context, rect, backgroundColor)
   }
 }
 
-export function createCrossFadeTransitionPixels(
-  atmosphereLayer: HTMLCanvasElement,
+export function createEdgeExtensionPixels(
+  edgeLayer: HTMLCanvasElement,
   background: RgbaColor,
   width: number,
   height: number,
@@ -286,71 +369,44 @@ export function createCrossFadeTransitionPixels(
   const fadeHeight = Math.max(1, Math.floor(height))
   const totalHeight = fadeHeight + Math.max(0, Math.floor(intrusionHeight))
   const pixels = new Uint8ClampedArray(outputWidth * totalHeight * 4)
-  const offsets = columnOffsets ?? generateOffsetCurve(outputWidth, fadeHeight)
+  const offsets = columnOffsets ?? generateOffsetCurve(outputWidth)
   const fadeScale = fadeHeight <= 1 ? 0 : 1 / (fadeHeight - 1)
 
-  // Read 2D atmosphere pixel data (already sized to outputWidth × fadeHeight).
-  const atmosCtx = atmosphereLayer.getContext('2d')
-  const atmosData = atmosCtx ? atmosCtx.getImageData(0, 0, outputWidth, fadeHeight).data : null
+  const edgeHeight = Math.max(1, edgeLayer.height)
+  const edgeContext = edgeLayer.getContext('2d')
+  const edgeData = edgeContext ? edgeContext.getImageData(0, 0, outputWidth, edgeHeight).data : null
 
   for (let y = 0; y < totalHeight; y += 1) {
     const isIntrusion = type === 'header' ? y < intrusionHeight : y >= fadeHeight
 
-    if (isIntrusion) {
-      // Intrusion zone: smoothly fade the overlay in/out over the original image.
-      // Use the atmosphere edge row at varying layer alpha.
-      let intrusionT: number
-      if (type === 'header') {
-        intrusionT = intrusionHeight <= 1 ? 1 : y / (intrusionHeight - 1)
-      } else {
-        intrusionT = intrusionHeight <= 1 ? 1 : (totalHeight - 1 - y) / (intrusionHeight - 1)
-      }
-      const layerAlpha = Math.round(smoothStep(intrusionT) * 255)
-
-      // Use the edge row of the atmosphere closest to the image.
-      const atmosY = type === 'header' ? 0 : fadeHeight - 1
-
-      for (let x = 0; x < outputWidth; x += 1) {
-        const index = (y * outputWidth + x) * 4
-        if (atmosData) {
-          const ai = (atmosY * outputWidth + x) * 4
-          pixels[index] = atmosData[ai] ?? background.red
-          pixels[index + 1] = atmosData[ai + 1] ?? background.green
-          pixels[index + 2] = atmosData[ai + 2] ?? background.blue
-        } else {
-          pixels[index] = background.red
-          pixels[index + 1] = background.green
-          pixels[index + 2] = background.blue
-        }
-        pixels[index + 3] = layerAlpha
-      }
-    } else {
-      // Normal transition zone: cross-fade 2D atmosphere → background via smoothstep.
-      // Each row samples its corresponding atmosphere row, preserving vertical
-      // colour structure so the transition reads as colour naturally diffusing
-      // into the background rather than a uniform-colour overlay.
+    for (let x = 0; x < outputWidth; x += 1) {
+      const index = (y * outputWidth + x) * 4
       const normalY = type === 'header' ? y - intrusionHeight : y
+      const offset = offsets[x]!
+      const rawT =
+        type === 'header'
+          ? (normalY - offset) / Math.max(1, fadeHeight - 1 - offset)
+          : normalY * fadeScale
+      const directionT = type === 'header' ? rawT : 1 - rawT
+      const blend = isIntrusion ? 0 : smoothStep(directionT)
+      const source = sampleDiffusedEdgeTexture(
+        edgeData,
+        outputWidth,
+        edgeHeight,
+        x,
+        y,
+        normalY,
+        directionT,
+        type,
+        isIntrusion,
+        intrusionHeight,
+        background,
+      )
 
-      for (let x = 0; x < outputWidth; x += 1) {
-        const rawT = (normalY - offsets[x]!) * fadeScale
-        const t = Math.min(1, Math.max(0, rawT))
-        const texT = type === 'header' ? t : 1 - t
-        const bgA = smoothStep(texT)
-
-        const index = (y * outputWidth + x) * 4
-        if (atmosData) {
-          const atmosY = Math.min(fadeHeight - 1, Math.max(0, normalY))
-          const ai = (atmosY * outputWidth + x) * 4
-          pixels[index] = mixChannel(atmosData[ai] ?? background.red, background.red, bgA)
-          pixels[index + 1] = mixChannel(atmosData[ai + 1] ?? background.green, background.green, bgA)
-          pixels[index + 2] = mixChannel(atmosData[ai + 2] ?? background.blue, background.blue, bgA)
-        } else {
-          pixels[index] = mixChannel(background.red, background.red, bgA)
-          pixels[index + 1] = mixChannel(background.green, background.green, bgA)
-          pixels[index + 2] = mixChannel(background.blue, background.blue, bgA)
-        }
-        pixels[index + 3] = 255
-      }
+      pixels[index] = mixChannel(source.red, background.red, blend)
+      pixels[index + 1] = mixChannel(source.green, background.green, blend)
+      pixels[index + 2] = mixChannel(source.blue, background.blue, blend)
+      pixels[index + 3] = 255
     }
   }
 
@@ -404,200 +460,35 @@ function normalizeNonNegativeNumber(value: number) {
   return Number.isFinite(value) ? Math.max(0, value) : 0
 }
 
-export function extractTemplateEdgeColor(
-  image: CanvasImageSource,
-  type: 'header' | 'footer',
-  fallbackColor: string,
-) {
-  try {
-    const sourceWidth = getCanvasImageDimension(image, 'width')
-    const sourceHeight = getCanvasImageDimension(image, 'height')
-    if (sourceWidth <= 0 || sourceHeight <= 0) {
-      return fallbackColor
-    }
-
-    const sampleWidth = Math.min(EDGE_SAMPLE_WIDTH, sourceWidth)
-    const sampleHeight = Math.min(EDGE_SAMPLE_HEIGHT, sourceHeight)
-    const sampleCanvas = document.createElement('canvas')
-    sampleCanvas.width = sampleWidth
-    sampleCanvas.height = sampleHeight
-    const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true })
-    if (!sampleContext) {
-      return fallbackColor
-    }
-
-    const sourceY = type === 'header' ? sourceHeight - sampleHeight : 0
-    sampleContext.drawImage(image, 0, sourceY, sourceWidth, sampleHeight, 0, 0, sampleWidth, sampleHeight)
-    const pixels = sampleContext.getImageData(0, 0, sampleWidth, sampleHeight).data
-    let red = 0
-    let green = 0
-    let blue = 0
-    let weight = 0
-
-    for (let index = 0; index < pixels.length; index += 4) {
-      const alpha = pixels[index + 3] ?? 0
-      if (alpha < MIN_SAMPLE_ALPHA) {
-        continue
-      }
-      red += (pixels[index] ?? 0) * alpha
-      green += (pixels[index + 1] ?? 0) * alpha
-      blue += (pixels[index + 2] ?? 0) * alpha
-      weight += alpha
-    }
-
-    if (weight === 0) {
-      return fallbackColor
-    }
-    return `rgb(${Math.round(red / weight)}, ${Math.round(green / weight)}, ${Math.round(blue / weight)})`
-  } catch {
-    return fallbackColor
-  }
+function rgbaColor(color: RgbaColor, alpha: number) {
+  const normalizedAlpha = Math.min(1, Math.max(0, alpha * (color.alpha / 255)))
+  return `rgba(${color.red}, ${color.green}, ${color.blue}, ${normalizedAlpha})`
 }
 
-function extractColorAtmosphereLayer(
+export function extractTemplateEdgeLayer(
   image: CanvasImageSource,
   type: 'header' | 'footer',
   targetWidth: number,
-  targetHeight: number,
 ): HTMLCanvasElement | null {
   const sourceWidth = getCanvasImageDimension(image, 'width')
   const sourceHeight = getCanvasImageDimension(image, 'height')
-  if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+  if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0) {
     return null
   }
 
-  // Step 1 — Sample a 50–100 px strip from the image edge.
-  const stripHeight = Math.min(ATMOSPHERE_SAMPLE_HEIGHT, sourceHeight)
-  const sourceY = type === 'header' ? sourceHeight - stripHeight : 0
-
-  const stripCanvas = document.createElement('canvas')
-  stripCanvas.width = sourceWidth
-  stripCanvas.height = stripHeight
-  const stripContext = stripCanvas.getContext('2d')
-  if (!stripContext) {
+  const sampleHeight = Math.min(EDGE_SAMPLE_HEIGHT, sourceHeight)
+  const sourceY = type === 'header' ? sourceHeight - sampleHeight : 0
+  const edgeCanvas = document.createElement('canvas')
+  edgeCanvas.width = targetWidth
+  edgeCanvas.height = sampleHeight
+  const edgeContext = edgeCanvas.getContext('2d')
+  if (!edgeContext) {
     return null
   }
-  stripContext.drawImage(image, 0, sourceY, sourceWidth, stripHeight, 0, 0, sourceWidth, stripHeight)
-
-  // Step 2 — Downscale to ~32×6 px to erase texture while keeping low-frequency
-  // colour structure (horizontal rhythm, brightness and hue variation).
-  const tinyWidth = Math.min(ATMOSPHERE_TINY_WIDTH, sourceWidth)
-  const tinyHeight = Math.min(ATMOSPHERE_TINY_HEIGHT, stripHeight)
-  const tinyCanvas = document.createElement('canvas')
-  tinyCanvas.width = tinyWidth
-  tinyCanvas.height = tinyHeight
-  const tinyContext = tinyCanvas.getContext('2d')
-  if (!tinyContext) {
-    return null
-  }
-  tinyContext.drawImage(stripCanvas, 0, 0, sourceWidth, stripHeight, 0, 0, tinyWidth, tinyHeight)
-
-  // Step 3 — Gaussian blur (radius 8–15) on the tiny canvas.
-  const blurredCanvas = applyGaussianBlur(tinyCanvas, ATMOSPHERE_BLUR_RADIUS)
-
-  // Step 4 — Upscale back to the target transition dimensions.
-  const resultCanvas = document.createElement('canvas')
-  resultCanvas.width = targetWidth
-  resultCanvas.height = targetHeight
-  const resultContext = resultCanvas.getContext('2d')
-  if (!resultContext) {
-    return null
-  }
-  resultContext.imageSmoothingEnabled = true
-  resultContext.imageSmoothingQuality = 'high'
-  resultContext.drawImage(blurredCanvas, 0, 0, tinyWidth, tinyHeight, 0, 0, targetWidth, targetHeight)
-
-  return resultCanvas
-}
-
-function applyGaussianBlur(canvas: HTMLCanvasElement, radius: number): HTMLCanvasElement {
-  const width = canvas.width
-  const height = canvas.height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) {
-    return canvas
-  }
-
-  const srcData = ctx.getImageData(0, 0, width, height)
-  const src = srcData.data
-
-  // Build 1D Gaussian kernel (separable 2-pass blur).
-  const sigma = radius / 2
-  const kernelRadius = Math.ceil(radius)
-  const kernelSize = kernelRadius * 2 + 1
-  const kernel = new Float32Array(kernelSize)
-  let kernelSum = 0
-  for (let i = 0; i < kernelSize; i += 1) {
-    const x = i - kernelRadius
-    const value = Math.exp(-(x * x) / (2 * sigma * sigma))
-    kernel[i] = value
-    kernelSum += value
-  }
-  for (let i = 0; i < kernelSize; i += 1) {
-    kernel[i] = kernel[i]! / kernelSum
-  }
-
-  // Horizontal pass
-  const hPass = new Float32Array(src.length)
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let r = 0
-      let g = 0
-      let b = 0
-      let a = 0
-      for (let k = 0; k < kernelSize; k += 1) {
-        const sx = Math.min(width - 1, Math.max(0, x + k - kernelRadius))
-        const si = (y * width + sx) * 4
-        const wk = kernel[k]!
-        r += src[si]! * wk
-        g += src[si + 1]! * wk
-        b += src[si + 2]! * wk
-        a += src[si + 3]! * wk
-      }
-      const di = (y * width + x) * 4
-      hPass[di] = r
-      hPass[di + 1] = g
-      hPass[di + 2] = b
-      hPass[di + 3] = a
-    }
-  }
-
-  // Vertical pass
-  const resultCanvas = document.createElement('canvas')
-  resultCanvas.width = width
-  resultCanvas.height = height
-  const resultCtx = resultCanvas.getContext('2d')
-  if (!resultCtx) {
-    return canvas
-  }
-  const resultData = resultCtx.createImageData(width, height)
-  const dst = resultData.data
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let r = 0
-      let g = 0
-      let b = 0
-      let a = 0
-      for (let k = 0; k < kernelSize; k += 1) {
-        const sy = Math.min(height - 1, Math.max(0, y + k - kernelRadius))
-        const si = (sy * width + x) * 4
-        const wk = kernel[k]!
-        r += hPass[si]! * wk
-        g += hPass[si + 1]! * wk
-        b += hPass[si + 2]! * wk
-        a += hPass[si + 3]! * wk
-      }
-      const di = (y * width + x) * 4
-      dst[di] = Math.round(r)
-      dst[di + 1] = Math.round(g)
-      dst[di + 2] = Math.round(b)
-      dst[di + 3] = Math.round(a)
-    }
-  }
-
-  resultCtx.putImageData(resultData, 0, 0)
-  return resultCanvas
+  edgeContext.imageSmoothingEnabled = true
+  edgeContext.imageSmoothingQuality = 'high'
+  edgeContext.drawImage(image, 0, sourceY, sourceWidth, sampleHeight, 0, 0, targetWidth, sampleHeight)
+  return edgeCanvas
 }
 
 function resolveCanvasColor(color: string): RgbaColor | null {
@@ -626,14 +517,22 @@ function smoothStep(value: number) {
   return clamped * clamped * (3 - 2 * clamped)
 }
 
-function generateOffsetCurve(width: number, fadeHeight: number): Float64Array {
+function easeOut(value: number, power: number) {
+  const clamped = Math.min(1, Math.max(0, value))
+  return 1 - Math.pow(1 - clamped, power)
+}
+
+function smootherStep(value: number) {
+  const clamped = Math.min(1, Math.max(0, value))
+  return clamped * clamped * clamped * (clamped * (clamped * 6 - 15) + 10)
+}
+
+function generateOffsetCurve(width: number, maxOffset = EDGE_BOUNDARY_OFFSET_MAX): Float64Array {
   const offsets = new Float64Array(width)
 
-  if (width <= 0 || fadeHeight <= 0) {
+  if (width <= 0) {
     return offsets
   }
-
-  const maxOffset = fadeHeight * OFFSET_MAX_RATIO
 
   // Deterministic PRNG based on width so the curve is stable across renders
   let state = width * OFFSET_SEED_MULTIPLIER
@@ -678,6 +577,85 @@ function generateOffsetCurve(width: number, fadeHeight: number): Float64Array {
   }
 
   return offsets
+}
+
+function sampleDiffusedEdgeTexture(
+  edgeData: Uint8ClampedArray | null,
+  width: number,
+  edgeHeight: number,
+  x: number,
+  y: number,
+  normalY: number,
+  progress: number,
+  type: 'header' | 'footer',
+  isIntrusion: boolean,
+  intrusionHeight: number,
+  fallback: RgbaColor,
+): RgbaColor {
+  if (!edgeData) {
+    return fallback
+  }
+
+  const clampedProgress = Math.min(1, Math.max(0, progress))
+  const sourceDepth = Math.min(edgeHeight - 1, clampedProgress * (edgeHeight - 1))
+  let centerY = type === 'header' ? edgeHeight - 1 - sourceDepth : sourceDepth
+  if (isIntrusion) {
+    centerY =
+      type === 'header'
+        ? Math.min(edgeHeight - 1, Math.max(0, edgeHeight - intrusionHeight + y))
+        : Math.min(edgeHeight - 1, Math.max(0, normalY))
+  }
+
+  const horizontalRadius = isIntrusion
+    ? 0
+    : Math.round(clampedProgress * EDGE_HORIZONTAL_DIFFUSION_MAX)
+  const verticalRadius = isIntrusion
+    ? 0
+    : Math.round(clampedProgress * EDGE_VERTICAL_DIFFUSION_MAX)
+  const rowDrift = isIntrusion
+    ? 0
+    : Math.round((deterministicNoise(y, width) * 2 - 1) * EDGE_ROW_DRIFT_MAX * clampedProgress)
+  const centerX = Math.min(width - 1, Math.max(0, x + rowDrift))
+
+  // A wide horizontal neighborhood breaks column streaks; the narrow vertical
+  // neighborhood retains the source texture's two-dimensional character.
+  let red = 0
+  let green = 0
+  let blue = 0
+  let weight = 0
+  const sourceYStart = Math.floor(centerY - verticalRadius)
+  const sourceYEnd = Math.ceil(centerY + verticalRadius)
+  for (let sourceYCandidate = sourceYStart; sourceYCandidate <= sourceYEnd; sourceYCandidate += 1) {
+    const sourceY = Math.min(edgeHeight - 1, Math.max(0, sourceYCandidate))
+    const verticalDistance = Math.abs(sourceYCandidate - centerY)
+    const verticalWeight = Math.max(0, verticalRadius + 1 - verticalDistance)
+    if (verticalWeight === 0) {
+      continue
+    }
+    for (let dx = -horizontalRadius; dx <= horizontalRadius; dx += 1) {
+      const sourceX = Math.min(width - 1, Math.max(0, centerX + dx))
+      const horizontalWeight = horizontalRadius === 0 ? 1 : horizontalRadius + 1 - Math.abs(dx)
+      const sampleWeight = horizontalWeight * verticalWeight
+      const sourceIndex = (sourceY * width + sourceX) * 4
+      red += (edgeData[sourceIndex] ?? fallback.red) * sampleWeight
+      green += (edgeData[sourceIndex + 1] ?? fallback.green) * sampleWeight
+      blue += (edgeData[sourceIndex + 2] ?? fallback.blue) * sampleWeight
+      weight += sampleWeight
+    }
+  }
+
+  return {
+    red: Math.round(red / weight),
+    green: Math.round(green / weight),
+    blue: Math.round(blue / weight),
+    alpha: 255,
+  }
+}
+
+function deterministicNoise(x: number, y: number) {
+  let value = Math.imul(x + 1, 374761393) ^ Math.imul(y + 1, 668265263)
+  value = Math.imul(value ^ (value >>> 13), 1274126177)
+  return ((value ^ (value >>> 16)) >>> 0) / 4294967296
 }
 
 function mixChannel(start: number, end: number, progress: number) {

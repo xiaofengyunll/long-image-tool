@@ -368,6 +368,30 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return result
   }
 
+  function syncSettingsToApplied() {
+    const normalizedSettings = normalizeImportedSettings(settings)
+    const shouldRefreshPreview =
+      !areRenderSettingsEqual(appliedSettings, normalizedSettings) ||
+      !areModuleDraftsEqual(appliedModules.value, modules.value) ||
+      appliedModuleDecorationImage.value?.objectUrl !== moduleDecorationImage.value?.objectUrl
+
+    Object.assign(settings, cloneSettings(normalizedSettings))
+    Object.assign(appliedSettings, cloneSettings(normalizedSettings))
+    appliedModules.value = cloneModules(modules.value)
+    if (appliedModuleDecorationImage.value !== moduleDecorationImage.value) {
+      releaseImageIfUnused(appliedModuleDecorationImage.value, moduleDecorationImage.value)
+      appliedModuleDecorationImage.value = moduleDecorationImage.value
+    }
+    if (shouldRefreshPreview) {
+      bumpRenderRevision()
+      progress.stage = 'rendering'
+      progress.percent = 5
+      progress.message = '配置已应用，正在渲染 Canvas 预览'
+    }
+
+    return shouldRefreshPreview
+  }
+
   function applySettings() {
     const normalizedSettings = normalizeImportedSettings(settings)
     const shouldRefreshPreview =
@@ -529,7 +553,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       moduleDecorationImage.value = image
       progress.stage = 'ready'
       progress.percent = 45
-      progress.message = '模块装饰图已载入，点击应用后刷新预览'
+      progress.message = '模块装饰图已载入'
     } catch (error) {
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl)
@@ -547,7 +571,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     moduleDecorationImage.value = null
     progress.stage = 'ready'
     progress.percent = 45
-    progress.message = '模块装饰图已清除，点击应用后刷新预览'
+    progress.message = '模块装饰图已清除'
   }
 
   function updateModuleTitle(moduleId: string, title: string | number) {
@@ -739,6 +763,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     updateModuleTitle,
     updateModuleOrder,
     moveModule,
+    syncSettingsToApplied,
     applySettings,
     applyPsbTemplateConfigPatch,
     updateRenderProgress,

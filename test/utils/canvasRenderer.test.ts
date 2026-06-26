@@ -2,15 +2,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createCrossFadeTransitionPixels,
+  createHeaderBottomBlendPixels,
+  createEdgeExtensionPixels,
   drawBodyTransition,
   drawSolidRect,
-  extractTemplateEdgeColor,
+  extractTemplateEdgeLayer,
 } from '../../src/utils/canvasRenderer'
 
 // happy-dom lacks Canvas 2D support — provide a minimal mock so
-// createCrossFadeTransitionPixels can read pixel data back from the
-// atmosphere canvases constructed in these tests.
+// createEdgeExtensionPixels can read pixel data back from the edge
+// canvases constructed in these tests.
 const canvasPixelStore = new WeakMap<HTMLCanvasElement, Uint8ClampedArray>()
 
 function installCanvasMock() {
@@ -26,12 +27,15 @@ function installCanvasMock() {
         },
         getImageData: (_x: number, _y: number, w: number, h: number) => {
           const stored = canvasPixelStore.get(this)
+          const fallback = w === 1 && h === 1
+            ? new Uint8ClampedArray([18, 52, 86, 255])
+            : new Uint8ClampedArray(w * h * 4)
           return {
             x: _x,
             y: _y,
             width: w,
             height: h,
-            data: stored ? new Uint8ClampedArray(stored) : new Uint8ClampedArray(w * h * 4),
+            data: stored ? new Uint8ClampedArray(stored) : fallback,
           }
         },
         setTransform: vi.fn(),
@@ -111,6 +115,41 @@ describe('body transitions', () => {
     expect(context.fillStyle).toBe('#123456')
   })
 
+  it('preserves bottom texture while gradually converging to the background color', () => {
+    const source = new Uint8ClampedArray([
+      100, 150, 200, 255,
+      20, 50, 80, 255,
+      100, 150, 200, 255,
+      20, 50, 80, 255,
+      100, 150, 200, 255,
+      20, 50, 80, 255,
+      100, 150, 200, 255,
+      20, 50, 80, 255,
+      100, 150, 200, 255,
+      20, 50, 80, 255,
+    ])
+    const background = { red: 0, green: 50, blue: 100, alpha: 255 }
+    const pixels = createHeaderBottomBlendPixels(source, background, 2, 5)
+    const lastRow = Array.from(pixels.slice(32, 40))
+
+    expect(Array.from(pixels.slice(0, 8))).toEqual(Array.from(source.slice(0, 8)))
+    expect(lastRow).toEqual([0, 50, 100, 255, 0, 50, 100, 255])
+  })
+
+  it('adapts bottom blending strength to the distance from the background', () => {
+    const background = { red: 10, green: 30, blue: 20, alpha: 255 }
+    const near = new Uint8ClampedArray(Array.from({ length: 5 }, () => [12, 32, 22, 255]).flat())
+    const far = new Uint8ClampedArray(Array.from({ length: 5 }, () => [240, 220, 200, 255]).flat())
+
+    const nearPixels = createHeaderBottomBlendPixels(near, background, 1, 5)
+    const farPixels = createHeaderBottomBlendPixels(far, background, 1, 5)
+    const sampleIndex = 2 * 4
+    const nearResidualRatio = (nearPixels[sampleIndex]! - background.red) / (12 - background.red)
+    const farResidualRatio = (farPixels[sampleIndex]! - background.red) / (240 - background.red)
+
+    expect(farResidualRatio).toBeLessThan(nearResidualRatio)
+  })
+
   it('draws header and footer body gradients in opposite directions', () => {
     const header = mockContext()
     const footer = mockContext()
@@ -137,8 +176,7 @@ describe('body transitions', () => {
     return new Float64Array(width)
   }
 
-  it('blends varied atmosphere colors to background via smoothstep', () => {
-    // Two columns with distinct colors — horizontal color distribution preserved
+  it('diffuses horizontal texture before blending it into the background', () => {
     const atmosphereCanvas = createUniformAtmosphereCanvas(
       [
         { red: 20, green: 60, blue: 30, alpha: 255 },
@@ -147,7 +185,7 @@ describe('body transitions', () => {
       5,
     )
     const background = { red: 10, green: 30, blue: 20, alpha: 255 }
-    const pixels = createCrossFadeTransitionPixels(
+    const pixels = createEdgeExtensionPixels(
       atmosphereCanvas,
       background,
       2,
@@ -169,13 +207,12 @@ describe('body transitions', () => {
     expect(channel(1, 4, 0)).toBe(10)
     expect(channel(1, 4, 1)).toBe(30)
 
-    // Row 2 (t=0.5, bgA=smoothStep(0.5)=0.5): midpoint blend
-    // x=0: red=mix(20,10,0.5)=15, green=mix(60,30,0.5)=45
-    expect(channel(0, 2, 0)).toBe(15)
-    expect(channel(0, 2, 1)).toBe(45)
-    // x=1: red=mix(100,10,0.5)=55, green=mix(140,30,0.5)=85
-    expect(channel(1, 2, 0)).toBe(55)
-    expect(channel(1, 2, 1)).toBe(85)
+    // The midpoint keeps the original hue range, but neighboring columns
+    // have moved closer together because horizontal diffusion happens first.
+    expect(channel(0, 2, 0)).toBeGreaterThan(10)
+    expect(channel(1, 2, 0)).toBeGreaterThan(10)
+    expect(Math.abs(channel(1, 2, 0) - channel(0, 2, 0))).toBeLessThan(80)
+    expect(Math.abs(channel(1, 2, 1) - channel(0, 2, 1))).toBeLessThan(80)
   })
 
   it('reaches pure atmosphere at the near end and pure background at the far end', () => {
@@ -184,7 +221,7 @@ describe('body transitions', () => {
       5,
     )
     const background = { red: 100, green: 100, blue: 100, alpha: 255 }
-    const pixels = createCrossFadeTransitionPixels(
+    const pixels = createEdgeExtensionPixels(
       atmosphereCanvas,
       background,
       1,
@@ -209,7 +246,7 @@ describe('body transitions', () => {
       11,
     )
     const background = { red: 0, green: 0, blue: 0, alpha: 255 }
-    const pixels = createCrossFadeTransitionPixels(
+    const pixels = createEdgeExtensionPixels(
       atmosphereCanvas,
       background,
       2,
@@ -224,8 +261,8 @@ describe('body transitions', () => {
     expect(pixel(1, 0)).toEqual([0, 0, 200, 255])
     // Row 5: roughly halfway (t≈0.5, bgA≈0.5)
     const mid = pixel(0, 5)
-    expect(mid[0]).toBeGreaterThan(50)
-    expect(mid[0]).toBeLessThan(150)
+    expect(mid[0]).toBeGreaterThan(0)
+    expect(mid[0]).toBeLessThan(100)
     // Row 10 (last): pure background
     expect(pixel(0, 10)).toEqual([0, 0, 0, 255])
     expect(pixel(1, 10)).toEqual([0, 0, 0, 255])
@@ -235,7 +272,7 @@ describe('body transitions', () => {
     }
   })
 
-  it('runs the cross-fade in reverse for footer transitions', () => {
+  it('runs the edge extension in reverse for footer transitions', () => {
     const atmosphereCanvas = createUniformAtmosphereCanvas(
       [
         { red: 90, green: 60, blue: 30, alpha: 255 },
@@ -244,7 +281,7 @@ describe('body transitions', () => {
       3,
     )
     const background = { red: 0, green: 0, blue: 0, alpha: 255 }
-    const pixels = createCrossFadeTransitionPixels(
+    const pixels = createEdgeExtensionPixels(
       atmosphereCanvas,
       background,
       2,
@@ -268,7 +305,7 @@ describe('body transitions', () => {
     )
 
     // Use auto-generated offsets (omit columnOffsets parameter)
-    const pixels = createCrossFadeTransitionPixels(
+    const pixels = createEdgeExtensionPixels(
       atmosphereCanvas,
       background,
       width,
@@ -303,7 +340,35 @@ describe('body transitions', () => {
     expect(Math.abs(g10 - g0)).toBeLessThanOrEqual(15)
   })
 
-  it('handles intrusion zone with alpha blending for header', () => {
+  it('uses changing two-dimensional neighborhoods instead of stretching pixel columns', () => {
+    const width = 24
+    const height = 48
+    const texture = createAtmosphereCanvas(width, 32, (x, y) => {
+      const bright = (x + y * 3) % 8 < 4
+      return bright
+        ? { red: 180, green: 70, blue: 30, alpha: 255 }
+        : { red: 20, green: 40, blue: 110, alpha: 255 }
+    })
+    const pixels = createEdgeExtensionPixels(
+      texture,
+      { red: 10, green: 20, blue: 30, alpha: 255 },
+      width,
+      height,
+      'header',
+      zeroOffsets(width),
+    )
+    const row = (y: number) => Array.from(pixels.slice(y * width * 4, (y + 1) * width * 4))
+    const redRange = (y: number) => {
+      const reds = Array.from({ length: width }, (_, x) => pixels[(y * width + x) * 4]!)
+      return Math.max(...reds) - Math.min(...reds)
+    }
+
+    expect(row(8)).not.toEqual(row(9))
+    expect(row(16)).not.toEqual(row(17))
+    expect(redRange(20)).toBeLessThan(redRange(0))
+  })
+
+  it('keeps the perturbed header boundary fully opaque', () => {
     const atmosphereCanvas = createUniformAtmosphereCanvas(
       [
         { red: 50, green: 100, blue: 150, alpha: 255 },
@@ -313,7 +378,7 @@ describe('body transitions', () => {
     )
     const background = { red: 255, green: 255, blue: 255, alpha: 255 }
     const intrusionHeight = 2
-    const pixels = createCrossFadeTransitionPixels(
+    const pixels = createEdgeExtensionPixels(
       atmosphereCanvas,
       background,
       2,
@@ -325,11 +390,9 @@ describe('body transitions', () => {
     const pixel = (x: number, y: number) => Array.from(pixels.slice((y * 2 + x) * 4, (y * 2 + x) * 4 + 4))
 
     // totalHeight = 6 + 2 = 8
-    // Intrusion zone (y=0,1): header type, alpha increases from 0→255
-    // y=0: intrusionT=0, alpha=0 → fully transparent
-    expect(pixel(0, 0)[3]).toBe(0)
-    expect(pixel(1, 0)[3]).toBe(0)
-    // y=1: intrusionT=1, alpha=255 → fully opaque atmosphere
+    // The intrusion zone redraws edge pixels without a transparent overlay.
+    expect(pixel(0, 0)[3]).toBe(255)
+    expect(pixel(1, 0)[3]).toBe(255)
     expect(pixel(0, 1)[3]).toBe(255)
     expect(pixel(1, 1)[3]).toBe(255)
     expect(pixel(0, 1)[0]).toBe(50)
@@ -340,14 +403,14 @@ describe('body transitions', () => {
     expect(pixel(0, 7)[3]).toBe(255)
   })
 
-  it('handles intrusion zone with alpha blending for footer', () => {
+  it('keeps the footer intrusion zone fully opaque', () => {
     const atmosphereCanvas = createUniformAtmosphereCanvas(
       [{ red: 50, green: 100, blue: 150, alpha: 255 }],
       4,
     )
     const background = { red: 255, green: 255, blue: 255, alpha: 255 }
     const intrusionHeight = 2
-    const pixels = createCrossFadeTransitionPixels(
+    const pixels = createEdgeExtensionPixels(
       atmosphereCanvas,
       background,
       1,
@@ -362,52 +425,28 @@ describe('body transitions', () => {
     // Normal zone (y=0..3): footer, background at top, atmosphere at bottom
     expect(pixel(0)).toEqual([255, 255, 255, 255])  // pure background at top
     expect(pixel(3)).toEqual([50, 100, 150, 255])   // atmosphere at normal zone end
-    // Intrusion zone (y=4,5): footer type, alpha decreases from 255→0
-    expect(pixel(4)[3]).toBe(255)  // fully opaque at start of intrusion
-    expect(pixel(5)[3]).toBe(0)    // fully transparent at end of intrusion
-    expect(pixel(5)[0]).toBe(50)   // color still atmosphere (will be overlaid on image)
+    // Intrusion pixels remain opaque, avoiding a transparent transition band.
+    expect(pixel(4)[3]).toBe(255)
+    expect(pixel(5)[3]).toBe(255)
+    expect(pixel(5)[0]).toBe(50)
   })
 
-  it('extracts representative opaque edge colors and ignores transparent pixels', () => {
-    const pixels = new Uint8ClampedArray([
-      255, 0, 0, 0,
-      10, 20, 30, 255,
-      30, 40, 50, 255,
-      0, 0, 0, 1,
-    ])
-    const sampleContext = {
+  it('extracts only the bottom 32 pixels as a two-dimensional texture block', () => {
+    const edgeContext = {
       drawImage: vi.fn(),
-      getImageData: vi.fn(() => ({ data: pixels })),
+      imageSmoothingEnabled: false,
+      imageSmoothingQuality: 'low',
     }
-    vi.spyOn(document, 'createElement').mockReturnValue({
+    const edgeCanvas = {
       width: 0,
       height: 0,
-      getContext: vi.fn(() => sampleContext),
-    } as unknown as HTMLCanvasElement)
+      getContext: vi.fn(() => edgeContext),
+    } as unknown as HTMLCanvasElement
+    vi.spyOn(document, 'createElement').mockReturnValue(edgeCanvas)
+    const image = { width: 200, height: 100 } as unknown as CanvasImageSource
 
-    const color = extractTemplateEdgeColor({ width: 4, height: 1 } as unknown as CanvasImageSource, 'header', '#fallback')
-
-    expect(color).toBe('rgb(20, 30, 40)')
-    expect(sampleContext.drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 4, 1, 0, 0, 4, 1)
+    expect(extractTemplateEdgeLayer(image, 'header', 100)).toBe(edgeCanvas)
+    expect(edgeContext.drawImage).toHaveBeenCalledWith(image, 0, 68, 200, 32, 0, 0, 100, 32)
   })
 
-  it('samples the footer top edge and falls back when sampling fails or is transparent', () => {
-    const transparentContext = {
-      drawImage: vi.fn(),
-      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray([1, 2, 3, 0]) })),
-    }
-    vi.spyOn(document, 'createElement').mockReturnValueOnce({
-      width: 0,
-      height: 0,
-      getContext: vi.fn(() => transparentContext),
-    } as unknown as HTMLCanvasElement)
-
-    expect(extractTemplateEdgeColor({ width: 1, height: 10 } as unknown as CanvasImageSource, 'footer', '#fallback')).toBe('#fallback')
-    expect(transparentContext.drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1, 4, 0, 0, 1, 4)
-
-    vi.spyOn(document, 'createElement').mockImplementationOnce(() => {
-      throw new Error('blocked')
-    })
-    expect(extractTemplateEdgeColor({ width: 1, height: 1 } as unknown as CanvasImageSource, 'header', '#fallback')).toBe('#fallback')
-  })
 })
