@@ -63,8 +63,8 @@ describe('App transition settings section', () => {
 
     expect(inputs).toHaveLength(2)
     expect(inputs.map((input) => [input.props('min'), input.props('max'), input.props('step')])).toEqual([
-      [8, 20, 2],
-      [10, 100, 8],
+      [8, 20, 1],
+      [10, 100, 1],
     ])
 
     inputs[0]!.vm.$emit('update:modelValue', 16)

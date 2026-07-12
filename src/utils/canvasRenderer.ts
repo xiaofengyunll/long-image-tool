@@ -31,6 +31,9 @@ const MAX_HEADER_BACKGROUND_BLEND = 0.88
 const HEADER_BLEND_EASE_OUT_POWER = 1.6
 const HEADER_BLEND_RANDOM_OFFSET = 0.55
 const HEADER_BACKGROUND_SEAL_START = 0.58
+const TEXT_BOX_SUPERSAMPLE_RATIO = 2
+const MAX_TEXT_BOX_SUPERSAMPLE_PIXELS = 16_000_000
+const TEMPLATE_SECTION_SEAM_OVERLAP_PX = 2
 
 export interface RgbaColor {
   red: number
@@ -78,8 +81,18 @@ export async function renderLongImageToCanvas(
 
   const totalImages = Math.max(layout.stats.imageCount, 1)
   let drawnImages = 0
-  for (const moduleLayout of layout.modules) {
+  for (const [moduleIndex, moduleLayout] of layout.modules.entries()) {
     assertNotAborted(options.signal)
+    if (moduleIndex === 0 && layout.header) {
+      coverHeaderModuleSeam(
+        context,
+        layout.header.rect.y + layout.header.rect.height,
+        moduleLayout.rect.y,
+        layout.width,
+        settings.backgroundColor,
+        pixelRatio,
+      )
+    }
     drawModuleBackground(context, moduleLayout.rect, settings)
     drawRoundedFill(context, moduleLayout.titleRect, settings.titleRadius, settings.titleBackgroundColor)
 
@@ -111,8 +124,8 @@ export async function renderLongImageToCanvas(
     drawModuleBorder(context, moduleLayout.rect, settings)
   }
 
-  options.onProgress?.(84, '正在绘制尾部模板')
   if (layout.footer) {
+    options.onProgress?.(84, '正在绘制尾部模板')
     const footerBackgroundColor = settings.footerBackgroundColor || settings.backgroundColor
     if (layout.footerAreaRect) {
       drawSolidRect(context, layout.footerAreaRect, footerBackgroundColor)
@@ -187,22 +200,11 @@ function modulePath(
   const isChamfer = (corner: string) => chamfer.corners.has(corner) && cd > 0
 
   context.beginPath()
+  context.moveTo(x + (isChamfer('topLeft') ? cd : r.tl), y)
 
-  // Top-left corner
-  if (isChamfer('topLeft')) {
-    context.moveTo(x, y + cd)
-    context.lineTo(x + cd, y)
-  } else if (r.tl > 0) {
-    context.moveTo(x + r.tl, y)
-    context.quadraticCurveTo(x, y, x, y + r.tl)
-  } else {
-    context.moveTo(x, y)
-  }
-
-  // Top edge → top-right corner
+  // Top edge -> top-right corner
   context.lineTo(x + width - (isChamfer('topRight') ? cd : r.tr), y)
   if (isChamfer('topRight')) {
-    context.lineTo(x + width - cd, y)
     context.lineTo(x + width, y + cd)
   } else if (r.tr > 0) {
     context.quadraticCurveTo(x + width, y, x + width, y + r.tr)
@@ -210,10 +212,9 @@ function modulePath(
     context.lineTo(x + width, y)
   }
 
-  // Right edge → bottom-right corner
+  // Right edge -> bottom-right corner
   context.lineTo(x + width, y + height - (isChamfer('bottomRight') ? cd : r.br))
   if (isChamfer('bottomRight')) {
-    context.lineTo(x + width, y + height - cd)
     context.lineTo(x + width - cd, y + height)
   } else if (r.br > 0) {
     context.quadraticCurveTo(x + width, y + height, x + width - r.br, y + height)
@@ -221,15 +222,24 @@ function modulePath(
     context.lineTo(x + width, y + height)
   }
 
-  // Bottom edge → bottom-left corner
+  // Bottom edge -> bottom-left corner
   context.lineTo(x + (isChamfer('bottomLeft') ? cd : r.bl), y + height)
   if (isChamfer('bottomLeft')) {
-    context.lineTo(x + cd, y + height)
     context.lineTo(x, y + height - cd)
   } else if (r.bl > 0) {
     context.quadraticCurveTo(x, y + height, x, y + height - r.bl)
   } else {
     context.lineTo(x, y + height)
+  }
+
+  // Left edge -> top-left corner
+  context.lineTo(x, y + (isChamfer('topLeft') ? cd : r.tl))
+  if (isChamfer('topLeft')) {
+    context.lineTo(x + cd, y)
+  } else if (r.tl > 0) {
+    context.quadraticCurveTo(x, y, x + r.tl, y)
+  } else {
+    context.lineTo(x, y)
   }
 
   context.closePath()
@@ -281,6 +291,24 @@ function drawModuleBackground(
   context.fillStyle = settings.moduleBackgroundColor
   modulePath(context, rect, radii, chamfer)
   context.fill()
+  context.restore()
+}
+
+function coverHeaderModuleSeam(
+  context: CanvasRenderingContext2D,
+  headerBottomY: number,
+  moduleTopY: number,
+  canvasWidth: number,
+  fillStyle: string,
+  pixelRatio: number,
+) {
+  const ratio = Math.max(1, pixelRatio)
+  const overlap = TEMPLATE_SECTION_SEAM_OVERLAP_PX / ratio
+  const y = Math.floor((headerBottomY - overlap) * ratio) / ratio
+  const bottomY = Math.ceil((Math.max(moduleTopY, headerBottomY) + overlap) * ratio) / ratio
+  context.save()
+  context.fillStyle = fillStyle
+  context.fillRect(0, y, canvasWidth, bottomY - y)
   context.restore()
 }
 
@@ -868,7 +896,51 @@ function trimTextToWidth(context: CanvasRenderingContext2D, text: string, maxWid
 }
 
 function drawTextBox(context: CanvasRenderingContext2D, textBox: TextBox) {
-  const { x, y, width, height, text, style } = textBox
+  const supersampleRatio = resolveTextBoxSupersampleRatio(textBox.width, textBox.height)
+  if (supersampleRatio > 1) {
+    drawSupersampledTextBox(context, textBox, supersampleRatio)
+    return
+  }
+
+  drawTextBoxLines(context, textBox)
+}
+
+function drawSupersampledTextBox(context: CanvasRenderingContext2D, textBox: TextBox, ratio: number) {
+  if (typeof document === 'undefined') {
+    drawTextBoxLines(context, textBox)
+    return
+  }
+
+  const width = Math.max(1, Math.ceil(textBox.width))
+  const height = Math.max(1, Math.ceil(textBox.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.ceil(width * ratio))
+  canvas.height = Math.max(1, Math.ceil(height * ratio))
+
+  const highResContext = canvas.getContext('2d')
+  if (!highResContext) {
+    drawTextBoxLines(context, textBox)
+    return
+  }
+
+  highResContext.setTransform(ratio, 0, 0, ratio, 0, 0)
+  highResContext.imageSmoothingEnabled = true
+  highResContext.imageSmoothingQuality = 'high'
+  drawTextBoxLines(highResContext, {
+    ...textBox,
+    x: 0,
+    y: 0,
+  })
+
+  context.save()
+  context.imageSmoothingEnabled = true
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(canvas, textBox.x, textBox.y, width, height)
+  context.restore()
+}
+
+function drawTextBoxLines(context: CanvasRenderingContext2D, textBox: TextBox) {
+  const { x, y, width, text, style } = textBox
 
   context.save()
   context.fillStyle = style.color
@@ -876,6 +948,7 @@ function drawTextBox(context: CanvasRenderingContext2D, textBox: TextBox) {
   const fontStyle = style.italic ? 'italic' : 'normal'
   const fontFamily = quoteCanvasFontFamily(style.fontFamily)
   context.font = `${fontStyle} ${fontWeight} ${style.fontSize}px ${fontFamily}`
+  context.textBaseline = 'top'
 
   let textX: number
   if (style.textAlign === 'center') {
@@ -889,44 +962,87 @@ function drawTextBox(context: CanvasRenderingContext2D, textBox: TextBox) {
     textX = x
   }
 
-  context.textBaseline = 'top'
-  context.fillText(text, textX, y, width)
+  const lineHeight = getTextBoxLineHeight(style.fontSize, style.lineHeight)
+  const lineTopOffset = (lineHeight - style.fontSize) / 2
+  const lines = wrapTextBoxText(context, text, Math.max(1, width))
+  lines.forEach((line, index) => {
+    context.fillText(line, textX, y + lineTopOffset + index * lineHeight)
+  })
   context.restore()
 }
 
-/**
- * Draw a selection indicator overlay for a text box on the canvas.
- * Draws a 2px dashed blue border around the text box rect and
- * 4 small square handle indicators at each corner.
- * @param context - Canvas 2D rendering context
- * @param textBox - The text box to draw the selection overlay for (needs x, y, width, height)
- */
-export function drawTextBoxSelectionOverlay(
-  context: CanvasRenderingContext2D,
-  textBox: { x: number; y: number; width: number; height: number }
-): void {
-  const { x, y, width, height } = textBox
-  const handleSize = 6
-  const halfHandle = handleSize / 2
-  const borderColor = '#409EFF'
-  const borderWidth = 2
+function resolveTextBoxSupersampleRatio(width: number, height: number) {
+  const normalizedWidth = Math.max(1, Math.ceil(width))
+  const normalizedHeight = Math.max(1, Math.ceil(height))
+  const requestedPixels = normalizedWidth * normalizedHeight * TEXT_BOX_SUPERSAMPLE_RATIO ** 2
 
-  context.save()
+  if (requestedPixels <= MAX_TEXT_BOX_SUPERSAMPLE_PIXELS) {
+    return TEXT_BOX_SUPERSAMPLE_RATIO
+  }
 
-  // Draw dashed border
-  context.strokeStyle = borderColor
-  context.lineWidth = borderWidth
-  context.setLineDash([6, 3])
-  context.strokeRect(x, y, width, height)
+  const limitedRatio = Math.sqrt(MAX_TEXT_BOX_SUPERSAMPLE_PIXELS / (normalizedWidth * normalizedHeight))
+  return Math.max(1, Math.min(TEXT_BOX_SUPERSAMPLE_RATIO, limitedRatio))
+}
 
-  // Draw 4 corner handles (centered on each corner)
-  context.fillStyle = borderColor
-  context.fillRect(x - halfHandle, y - halfHandle, handleSize, handleSize)
-  context.fillRect(x + width - halfHandle, y - halfHandle, handleSize, handleSize)
-  context.fillRect(x - halfHandle, y + height - halfHandle, handleSize, handleSize)
-  context.fillRect(x + width - halfHandle, y + height - halfHandle, handleSize, handleSize)
+export function measureTextBoxContentHeight(textBox: Pick<TextBox, 'text' | 'width' | 'style'>) {
+  const lineHeight = getTextBoxLineHeight(textBox.style.fontSize, textBox.style.lineHeight)
+  const context = getTextMeasurementContext()
+  if (!context) {
+    return Math.ceil(Math.max(lineHeight, fallbackTextBoxLineCount(textBox.text) * lineHeight))
+  }
 
-  context.restore()
+  const fontWeight = textBox.style.bold ? '700' : '400'
+  const fontStyle = textBox.style.italic ? 'italic' : 'normal'
+  const fontFamily = quoteCanvasFontFamily(textBox.style.fontFamily)
+  context.font = `${fontStyle} ${fontWeight} ${textBox.style.fontSize}px ${fontFamily}`
+
+  const lines = wrapTextBoxText(context, textBox.text, Math.max(1, textBox.width))
+  return Math.ceil(Math.max(lineHeight, lines.length * lineHeight))
+}
+
+function getTextBoxLineHeight(fontSize: number, lineHeightRatio: number) {
+  return fontSize * lineHeightRatio
+}
+
+let textMeasurementCanvas: HTMLCanvasElement | null = null
+
+function getTextMeasurementContext() {
+  if (typeof document === 'undefined') {
+    return null
+  }
+
+  textMeasurementCanvas ??= document.createElement('canvas')
+  return textMeasurementCanvas.getContext('2d')
+}
+
+function fallbackTextBoxLineCount(text: string) {
+  return Math.max(1, text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').length)
+}
+
+function wrapTextBoxText(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
+  const paragraphs = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+  const lines: string[] = []
+
+  for (const paragraph of paragraphs) {
+    if (!paragraph) {
+      lines.push('')
+      continue
+    }
+
+    let currentLine = ''
+    for (const char of Array.from(paragraph)) {
+      const candidateLine = `${currentLine}${char}`
+      if (currentLine && context.measureText(candidateLine).width > maxWidth) {
+        lines.push(currentLine)
+        currentLine = char
+      } else {
+        currentLine = candidateLine
+      }
+    }
+    lines.push(currentLine)
+  }
+
+  return lines
 }
 
 function roundedRect(context: CanvasRenderingContext2D, rect: LayoutRect, radius: number) {

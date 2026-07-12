@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const openMock = vi.fn()
 const invokeMock = vi.fn()
-
-vi.mock('@tauri-apps/plugin-dialog', () => ({
-  open: openMock,
-}))
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
@@ -13,7 +8,6 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 describe('psbImport utils', () => {
   beforeEach(() => {
-    openMock.mockReset()
     invokeMock.mockReset()
     vi.stubGlobal('window', {
       __TAURI_INTERNALS__: {},
@@ -26,13 +20,10 @@ describe('psbImport utils', () => {
 
   it('returns null when the native file dialog is cancelled', async () => {
     const { selectPsbFile } = await import('../../src/utils/psbImport')
-    openMock.mockResolvedValue(null)
+    invokeMock.mockResolvedValue(null)
 
     await expect(selectPsbFile()).resolves.toBeNull()
-    expect(openMock).toHaveBeenCalledWith({
-      multiple: false,
-      filters: [{ name: 'Photoshop Document', extensions: ['psb', 'psd'] }],
-    })
+    expect(invokeMock).toHaveBeenCalledWith('select_psb_file')
   })
 
   it('normalizes structured parser errors from Tauri invoke', async () => {

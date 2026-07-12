@@ -6,10 +6,12 @@ export interface UndoSnapshot {
 
 export interface UndoStackConfig {
   maxSteps?: number
+  keepLastSnapshot?: boolean
 }
 
 export function createUndoStack(config: UndoStackConfig = {}) {
   const maxSteps = Math.max(1, config.maxSteps ?? 20)
+  const keepLastSnapshot = config.keepLastSnapshot ?? true
   const stack: UndoSnapshot[] = []
   let nextId = 1
 
@@ -26,7 +28,7 @@ export function createUndoStack(config: UndoStackConfig = {}) {
   }
 
   function pop(): UndoSnapshot | null {
-    if (stack.length <= 1) {
+    if (stack.length === 0 || (keepLastSnapshot && stack.length <= 1)) {
       return null
     }
     return stack.pop() ?? null
@@ -46,7 +48,7 @@ export function createUndoStack(config: UndoStackConfig = {}) {
   }
 
   function canUndo() {
-    return stack.length > 1
+    return stack.length > (keepLastSnapshot ? 1 : 0)
   }
 
   return { push, pop, peek, clear, getSize, canUndo }

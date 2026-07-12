@@ -3,7 +3,7 @@ use psb_forge::parser::{ParseErrorDto, ParseResult};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Read, Take};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_FONT_FILE_BYTES: u64 = 32 * 1024 * 1024;
@@ -39,6 +39,35 @@ struct SaveExportFileInput {
 struct SaveExportFileResult {
     path: String,
     byte_length: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectExportSavePathInput {
+    default_file_name: String,
+    filter_name: String,
+    extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectImportFilesInput {
+    slot: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct SelectedImportFilesResult {
+    files: Vec<SelectedImportFile>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct SelectedImportFile {
+    file_name: String,
+    mime_type: String,
+    relative_path: String,
+    base64: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -149,6 +178,245 @@ async fn save_export_file(input: SaveExportFileInput) -> Result<SaveExportFileRe
 }
 
 #[tauri::command]
+async fn select_export_save_path(
+    app: tauri::AppHandle,
+    input: SelectExportSavePathInput,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file_name = input.default_file_name.trim();
+        let filter_name = input.filter_name.trim();
+        let extensions: Vec<&str> = input
+            .extensions
+            .iter()
+            .map(|extension| extension.trim())
+            .filter(|extension| !extension.is_empty())
+            .collect();
+
+        let mut dialog = app.dialog().file();
+        if !file_name.is_empty() {
+            dialog = dialog.set_file_name(file_name);
+        }
+        if !filter_name.is_empty() && !extensions.is_empty() {
+            dialog = dialog.add_filter(filter_name, &extensions);
+        }
+
+        let Some(selected) = dialog.blocking_save_file() else {
+            return Ok(None);
+        };
+        let path = selected
+            .into_path()
+            .map_err(|error| format!("导出保存路径无效：{error}"))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| format!("导出保存位置选择任务失败：{error}"))?
+}
+
+#[tauri::command]
+async fn select_psb_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = app
+            .dialog()
+            .file()
+            .add_filter("Photoshop Document", &["psb", "psd"])
+            .blocking_pick_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let path = selected
+            .into_path()
+            .map_err(|error| format!("PSB/PSD 文件路径无效：{error}"))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| format!("PSB/PSD 文件选择任务失败：{error}"))?
+}
+
+#[tauri::command]
+async fn select_import_files(
+    app: tauri::AppHandle,
+    input: SelectImportFilesInput,
+) -> Result<Option<SelectedImportFilesResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || select_import_files_blocking(app, input))
+        .await
+        .map_err(|error| format!("导入文件选择任务失败：{error}"))?
+}
+
+fn select_import_files_blocking(
+    app: tauri::AppHandle,
+    input: SelectImportFilesInput,
+) -> Result<Option<SelectedImportFilesResult>, String> {
+    match input.slot.as_str() {
+        "assetsFolder" => {
+            let Some(selected) = app.dialog().file().blocking_pick_folder() else {
+                return Ok(None);
+            };
+            let path = selected
+                .into_path()
+                .map_err(|error| format!("素材文件夹路径无效：{error}"))?;
+            collect_import_folder_files(&path).map(|files| Some(SelectedImportFilesResult { files }))
+        }
+        "header" | "footer" => {
+            let selected = app
+                .dialog()
+                .file()
+                .add_filter(
+                    "Image File",
+                    &["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif"],
+                )
+                .blocking_pick_file();
+            read_optional_selected_import_file(selected, "模板图片")
+        }
+        "assetsArchive" => {
+            let selected = app
+                .dialog()
+                .file()
+                .add_filter("Archive File", &["zip", "tar", "gz", "tgz", "rar", "7z"])
+                .blocking_pick_file();
+            read_optional_selected_import_file(selected, "素材压缩包")
+        }
+        "config" => {
+            let selected = app
+                .dialog()
+                .file()
+                .add_filter("JSON Config", &["json"])
+                .blocking_pick_file();
+            read_optional_selected_import_file(selected, "历史配置")
+        }
+        _ => Err("未知导入入口".to_string()),
+    }
+}
+
+fn read_optional_selected_import_file(
+    selected: Option<tauri_plugin_dialog::FilePath>,
+    label: &str,
+) -> Result<Option<SelectedImportFilesResult>, String> {
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    let path = selected
+        .into_path()
+        .map_err(|error| format!("{label}路径无效：{error}"))?;
+    let file = read_selected_import_file(&path, None)?;
+    Ok(Some(SelectedImportFilesResult { files: vec![file] }))
+}
+
+fn collect_import_folder_files(root: &Path) -> Result<Vec<SelectedImportFile>, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("素材文件夹路径无效：{error}"))?;
+    let metadata = fs::metadata(&root).map_err(|error| format!("素材文件夹读取失败：{error}"))?;
+    if !metadata.is_dir() {
+        return Err("所选路径不是素材文件夹".to_string());
+    }
+
+    let root_name = root
+        .file_name()
+        .and_then(|file_name| file_name.to_str())
+        .filter(|file_name| !file_name.is_empty())
+        .ok_or_else(|| "无法读取素材文件夹名称".to_string())?
+        .to_string();
+    let mut paths = Vec::new();
+    collect_regular_files(&root, &mut paths)?;
+    paths.sort();
+
+    paths
+        .into_iter()
+        .map(|path| {
+            let relative_path = format_folder_relative_path(&root, &root_name, &path)?;
+            read_selected_import_file(&path, Some(relative_path))
+        })
+        .collect()
+}
+
+fn collect_regular_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in fs::read_dir(directory).map_err(|error| format!("素材文件夹读取失败：{error}"))? {
+        let entry = entry.map_err(|error| format!("素材文件夹读取失败：{error}"))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("素材文件夹条目读取失败：{error}"))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            collect_regular_files(&entry.path(), files)?;
+        } else if file_type.is_file() {
+            files.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+fn format_folder_relative_path(
+    root: &Path,
+    root_name: &str,
+    file_path: &Path,
+) -> Result<String, String> {
+    let relative = file_path
+        .strip_prefix(root)
+        .map_err(|error| format!("素材文件相对路径无效：{error}"))?;
+    let parts = std::iter::once(root_name.to_string())
+        .chain(
+            relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned()),
+        )
+        .collect::<Vec<_>>();
+    Ok(parts.join("/"))
+}
+
+fn read_selected_import_file(
+    path: &Path,
+    relative_path: Option<String>,
+) -> Result<SelectedImportFile, String> {
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("导入文件路径无效：{error}"))?;
+    let metadata = fs::metadata(&path).map_err(|error| format!("导入文件元数据读取失败：{error}"))?;
+    if !metadata.is_file() {
+        return Err("所选路径不是普通导入文件".to_string());
+    }
+
+    let file_name = path
+        .file_name()
+        .and_then(|file_name| file_name.to_str())
+        .filter(|file_name| !file_name.is_empty())
+        .ok_or_else(|| "无法读取导入文件名".to_string())?
+        .to_string();
+    let mut bytes = Vec::new();
+    File::open(&path)
+        .map_err(|error| format!("导入文件读取失败：{error}"))?
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("导入文件读取失败：{error}"))?;
+
+    Ok(SelectedImportFile {
+        file_name: file_name.clone(),
+        mime_type: guess_import_mime_type(&path).to_string(),
+        relative_path: relative_path.unwrap_or(file_name),
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+fn guess_import_mime_type(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        Some("avif") => "image/avif",
+        Some("zip") => "application/zip",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+#[tauri::command]
 async fn select_font_file(app: tauri::AppHandle) -> Result<Option<ReadFontFileResult>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let selected = app
@@ -244,6 +512,9 @@ pub fn run() {
             parse_psb,
             export_psb_layer_image,
             save_export_file,
+            select_export_save_path,
+            select_psb_file,
+            select_import_files,
             select_font_file
         ])
         .run(tauri::generate_context!())
@@ -330,6 +601,63 @@ mod tests {
         assert!(result.data_url.starts_with("data:image/png;base64,"));
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn read_selected_import_file_reads_base64_and_mime_type() {
+        let path = env::temp_dir().join(format!(
+            "long-image-tool-import-command-fixture-{}-{}.png",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos()
+        ));
+        fs::write(&path, [1_u8, 2, 3]).expect("fixture should be written");
+
+        let result =
+            read_selected_import_file(&path, None).expect("selected import file should be read");
+
+        assert_eq!("png", path.extension().unwrap());
+        assert_eq!(path.file_name().unwrap().to_string_lossy(), result.file_name);
+        assert_eq!("image/png", result.mime_type);
+        assert_eq!(result.file_name, result.relative_path);
+        assert_eq!("AQID", result.base64);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn collect_import_folder_files_preserves_browser_like_relative_paths() {
+        let root = env::temp_dir().join(format!(
+            "long-image-tool-import-folder-fixture-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos()
+        ));
+        let module_dir = root.join("module-a");
+        fs::create_dir_all(&module_dir).expect("fixture directory should be created");
+        fs::write(module_dir.join("b.jpg"), [2_u8]).expect("fixture image should be written");
+        fs::write(module_dir.join("a.png"), [1_u8]).expect("fixture image should be written");
+
+        let result = collect_import_folder_files(&root).expect("folder files should be collected");
+        let root_name = root.file_name().unwrap().to_string_lossy();
+
+        assert_eq!(
+            vec![
+                format!("{root_name}/module-a/a.png"),
+                format!("{root_name}/module-a/b.jpg")
+            ],
+            result
+                .iter()
+                .map(|file| file.relative_path.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(vec!["a.png", "b.jpg"], result.iter().map(|file| file.file_name.as_str()).collect::<Vec<_>>());
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

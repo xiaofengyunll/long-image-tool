@@ -9,17 +9,13 @@ import {
   sanitizeFileName,
 } from '../../src/utils/configFile'
 import { createDefaultSettings } from '../../src/utils/settings'
+import { createDefaultTextBoxStyle } from '../../src/types/textBox'
 import type { ConfigImagePayload, WorkspaceConfigFile } from '../../src/types/workspace'
 
 const validPngDataUrl =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lX8B6wAAAABJRU5ErkJggg=='
 
-const saveMock = vi.hoisted(() => vi.fn())
 const invokeMock = vi.hoisted(() => vi.fn())
-
-vi.mock('@tauri-apps/plugin-dialog', () => ({
-  save: saveMock,
-}))
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
@@ -57,7 +53,6 @@ function validConfig(): WorkspaceConfigFile {
 
 describe('configFile utilities', () => {
   beforeEach(() => {
-    saveMock.mockReset()
     invokeMock.mockReset()
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
     delete (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker
@@ -162,15 +157,72 @@ describe('configFile utilities', () => {
     expect(config.settings.footerBackgroundColor).toBe('#123456')
   })
 
+  it('accepts configs without a footer image', async () => {
+    const nullFooterConfig = await readWorkspaceConfigFile(
+      configFile({
+        ...validConfig(),
+        footerImage: null,
+      }),
+    )
+    const missingFooterConfig = await readWorkspaceConfigFile(
+      configFile({
+        ...validConfig(),
+        footerImage: undefined,
+      }),
+    )
+
+    expect(nullFooterConfig.footerImage).toBeNull()
+    expect(missingFooterConfig.footerImage).toBeNull()
+  })
+
+  it('imports and preserves text boxes with template-relative coordinate spaces', async () => {
+    const config = await readWorkspaceConfigFile(
+      configFile({
+        ...validConfig(),
+        textBoxes: [
+          {
+            coordinateSpace: 'header',
+            text: 'Header copy',
+            x: 10,
+            y: 20,
+            width: 100,
+            height: 30,
+            style: {
+              ...createDefaultTextBoxStyle(),
+              fontSize: 32,
+              bold: true,
+            },
+          },
+        ],
+      }),
+    )
+
+    expect(config.textBoxes).toEqual([
+      {
+        coordinateSpace: 'header',
+        text: 'Header copy',
+        x: 10,
+        y: 20,
+        width: 100,
+        height: 30,
+        style: {
+          ...createDefaultTextBoxStyle(),
+          fontSize: 32,
+          bold: true,
+        },
+      },
+    ])
+  })
+
   it('rejects unsupported versions, incomplete configs, and invalid JSON', async () => {
     await expect(readWorkspaceConfigFile(configFile({ ...validConfig(), version: 2 }))).rejects.toThrow(
       '配置文件版本不受支持',
     )
     await expect(readWorkspaceConfigFile(configFile({ version: 1, settings: createDefaultSettings() }))).rejects.toThrow(
-      '配置文件缺少头图、尾图或样式配置',
+      '配置文件缺少头图或样式配置',
     )
     await expect(readWorkspaceConfigFile(configFile({ ...validConfig(), settings: null }))).rejects.toThrow(
-      '配置文件缺少头图、尾图或样式配置',
+      '配置文件缺少头图或样式配置',
     )
     await expect(readWorkspaceConfigFile(new File(['{bad json'], 'bad.json'))).rejects.toThrow(
       '配置文件不是有效 JSON',
@@ -256,22 +308,27 @@ describe('configFile utilities', () => {
       value: {},
       configurable: true,
     })
-    saveMock.mockResolvedValue('G:\\exports\\long-image-config')
-    invokeMock.mockResolvedValue({
-      path: 'G:\\exports\\long-image-config.json',
-      byteLength: 128,
-    })
+    invokeMock
+      .mockResolvedValueOnce('G:\\exports\\long-image-config')
+      .mockResolvedValueOnce({
+        path: 'G:\\exports\\long-image-config.json',
+        byteLength: 128,
+      })
 
     const config = validConfig()
     config.settings.footerBackgroundColor = '#123456'
     const result = await downloadWorkspaceConfigFile(config, 'long-image-config')
-    const invokePayload = invokeMock.mock.calls[0][1].input
+    const invokePayload = invokeMock.mock.calls[1][1].input
     const exportedConfig = JSON.parse(atob(invokePayload.base64))
 
-    expect(saveMock).toHaveBeenCalledWith({
-      defaultPath: 'long-image-config.json',
-      filters: [{ name: 'JSON Config', extensions: ['json'] }],
+    expect(invokeMock).toHaveBeenNthCalledWith(1, 'select_export_save_path', {
+      input: {
+        defaultFileName: 'long-image-config.json',
+        filterName: 'JSON Config',
+        extensions: ['json'],
+      },
     })
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'save_export_file', expect.any(Object))
     expect(invokePayload.path).toBe('G:\\exports\\long-image-config.json')
     expect(exportedConfig.version).toBe(1)
     expect(exportedConfig.settings.footerBackgroundColor).toBe('#123456')
@@ -288,11 +345,18 @@ describe('configFile utilities', () => {
       value: {},
       configurable: true,
     })
-    saveMock.mockResolvedValue(null)
+    invokeMock.mockResolvedValue(null)
 
     const result = await downloadWorkspaceConfigFile(validConfig(), 'long-image-config')
 
-    expect(invokeMock).not.toHaveBeenCalled()
+    expect(invokeMock).toHaveBeenCalledOnce()
+    expect(invokeMock).toHaveBeenCalledWith('select_export_save_path', {
+      input: {
+        defaultFileName: 'long-image-config.json',
+        filterName: 'JSON Config',
+        extensions: ['json'],
+      },
+    })
     expect(result).toMatchObject({
       fileName: 'long-image-config.json',
       cancelled: true,

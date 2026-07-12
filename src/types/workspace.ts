@@ -257,7 +257,10 @@ export interface ConfigImagePayload {
   dataUrl: string
 }
 
+export type ConfigTextBoxCoordinateSpace = 'canvas' | 'header' | 'footer'
+
 export interface ConfigTextBoxPayload {
+  coordinateSpace?: ConfigTextBoxCoordinateSpace
   text: string
   x: number
   y: number
@@ -270,7 +273,7 @@ export interface WorkspaceConfigFile {
   version: 1
   exportedAt: string
   headerImage: ConfigImagePayload
-  footerImage: ConfigImagePayload
+  footerImage: ConfigImagePayload | null
   moduleHeaderDecorationImage: ConfigImagePayload | null
   settings: WorkspaceSettings
   textBoxes?: ConfigTextBoxPayload[]

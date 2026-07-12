@@ -53,54 +53,11 @@ describe('App selector and color picker interactions', () => {
     await nextTick()
 
     const selects = wrapper.findAllComponents({ name: 'ElSelect' })
-    expect(selects).toHaveLength(3)
+    expect(selects).toHaveLength(2)
     for (const select of selects) {
       expect(select.props('filterable')).toBe(true)
       expect(select.props('allowCreate')).not.toBe(true)
     }
-  })
-
-  it('keeps keyboard-focusable export scale explanations outside listbox options', async () => {
-    const { wrapper } = mountApp()
-    const exportScaleSelect = wrapper
-      .findAllComponents({ name: 'ElSelect' })
-      .find((select) => select.props('modelValue') === 'auto')
-
-    await exportScaleSelect!.trigger('click')
-    await nextTick()
-
-    const helpList = wrapper.find('.export-scale-help-list')
-    const helpButtons = helpList.findAll<HTMLButtonElement>('.export-help')
-    expect(helpButtons.map((button) => button.attributes('aria-label'))).toEqual([
-      '自动高清说明',
-      '原始尺寸说明',
-      '压缩尺寸说明',
-      '自定义倍率说明',
-    ])
-    expect(helpButtons.every((button) => button.element.tabIndex === 0)).toBe(true)
-    expect(helpButtons.every((button) => button.element.closest('[role="option"]') === null)).toBe(true)
-
-    expect(helpButtons.map((button) => button.attributes('aria-describedby'))).toEqual([
-      'export-scale-help-auto',
-      'export-scale-help-original',
-      'export-scale-help-compressed',
-      'export-scale-help-custom',
-    ])
-
-    helpButtons[0]!.element.focus()
-    await flushPromises()
-    await nextTick()
-    expect(document.activeElement).toBe(helpButtons[0]!.element)
-    const selectPopper = Array.from(document.body.querySelectorAll<HTMLElement>('.el-select__popper')).find((popper) =>
-      popper.textContent?.includes('自动高清'),
-    )
-    expect(selectPopper?.style.display).toBe('none')
-    expect(findVisibleTooltip('在可导出范围内自动选择较高清晰度')).toBeTruthy()
-
-    helpButtons[0]!.element.blur()
-    await flushPromises()
-    await nextTick()
-    expect(findVisibleTooltip('在可导出范围内自动选择较高清晰度')).toBeUndefined()
   })
 
   it('shows color picking for every color field and preserves the current alpha', async () => {

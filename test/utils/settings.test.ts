@@ -154,7 +154,7 @@ describe('settings normalization', () => {
       exportScaleMode: 'auto',
       exportPixelRatio: 1,
       jpegQuality: 1,
-      targetFileSizeEnabled: false,
+      targetFileSizeEnabled: true,
       targetFileSizeMb: 20,
       headerTransitionEnabled: true,
       headerTransitionHeight: 20,
@@ -168,11 +168,11 @@ describe('settings normalization', () => {
     expect(areSettingsEqual(defaults, cloned)).toBe(true)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
 
-    cloned.targetFileSizeEnabled = true
+    cloned.targetFileSizeEnabled = false
     expect(areSettingsEqual(defaults, cloned)).toBe(false)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
 
-    cloned.targetFileSizeEnabled = false
+    cloned.targetFileSizeEnabled = true
     cloned.footerBackgroundColor = '#123456'
     expect(areSettingsEqual(defaults, cloned)).toBe(false)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(false)

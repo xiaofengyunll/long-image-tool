@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import JSZip from 'jszip'
 import { createPinia, setActivePinia } from 'pinia'
 import { useWorkspaceStore } from '../../src/stores/workspace'
 import { createDefaultSettings } from '../../src/utils/settings'
@@ -6,6 +7,21 @@ import type { ConfigImagePayload } from '../../src/types/workspace'
 
 function imageFile(name: string) {
   return new File(['image'], name, { type: 'image/png' })
+}
+
+function assetFolderImageFile(name: string, relativePath: string) {
+  const file = imageFile(name)
+  Object.defineProperty(file, 'webkitRelativePath', {
+    value: relativePath,
+  })
+  return file
+}
+
+async function assetArchiveFile(name: string) {
+  const zip = new JSZip()
+  zip.file('素材/模块B/image-2.png', 'image')
+  const blob = await zip.generateAsync({ type: 'blob' })
+  return new File([blob], name, { type: 'application/zip' })
 }
 
 function configImage(name: string): ConfigImagePayload {
@@ -19,14 +35,14 @@ function configImage(name: string): ConfigImagePayload {
   }
 }
 
-function workspaceConfigFile(settings = createDefaultSettings()) {
+function workspaceConfigFile(settings = createDefaultSettings(), footerImage: ConfigImagePayload | null = configImage('footer.png')) {
   return new File(
     [
       JSON.stringify({
         version: 1,
         exportedAt: '2026-06-11T00:00:00.000Z',
         headerImage: configImage('header.png'),
-        footerImage: configImage('footer.png'),
+        footerImage,
         moduleHeaderDecorationImage: null,
         settings,
       }),
@@ -106,6 +122,104 @@ describe('workspace render revision', () => {
     store.applySettings()
     expect(store.hasPendingSettings).toBe(false)
     expect(store.renderRevision).toBe(1)
+  })
+
+  it('restores imported asset card state when undoing an asset import', async () => {
+    const store = useWorkspaceStore()
+
+    await store.importAssetFolder([
+      assetFolderImageFile('image-1.png', '素材/模块A/image-1.png'),
+    ])
+
+    expect(store.imports.assetsFolder?.name).toBe('image-1.png')
+    expect(store.modules).toHaveLength(1)
+    expect(store.assetStats?.sourceName).toBe('image-1.png')
+
+    expect(store.undo()).toBe(true)
+
+    expect(store.imports.assetsFolder).toBeNull()
+    expect(store.modules).toHaveLength(0)
+    expect(store.assetStats).toBeNull()
+  })
+
+  it('keeps folder and archive asset import cards mutually exclusive', async () => {
+    const store = useWorkspaceStore()
+
+    await store.importAssetFolder([
+      assetFolderImageFile('image-1.png', '素材/模块A/image-1.png'),
+    ])
+    await store.importAssetArchive([await assetArchiveFile('素材包.zip')])
+
+    expect(store.imports.assetsFolder).toBeNull()
+    expect(store.imports.assetsArchive?.name).toBe('素材包.zip')
+    expect(store.modules[0]?.title).toBe('模块B')
+  })
+
+  it('resets the complete workspace state including imports, files, text boxes, and PSB state', async () => {
+    const store = useWorkspaceStore()
+
+    await store.importWorkspaceConfig([workspaceConfigFile()])
+    await store.importAssetFolder([
+      assetFolderImageFile('image-1.png', '素材/模块A/image-1.png'),
+    ])
+    await store.importModuleDecorationImage([imageFile('decoration.png')])
+    store.addTextBox(10, 20, 100, 40)
+    store.psbImport.sourcePath = 'G:/design/template.psb'
+    store.psbImport.error = {
+      code: 'PSB_PARSE_FAILED',
+      section: 'Frontend',
+      offset: 0,
+      message: '解析失败',
+    }
+    store.psbImport.status = 'error'
+
+    expect(store.headerImage).not.toBeNull()
+    expect(store.footerImage).not.toBeNull()
+    expect(store.imports.config).not.toBeNull()
+    expect(store.modules).toHaveLength(1)
+    expect(store.textBoxes).toHaveLength(1)
+    expect(store.canUndo()).toBe(true)
+
+    vi.mocked(URL.revokeObjectURL).mockClear()
+    store.resetSettings()
+
+    expect(store.headerImage).toBeNull()
+    expect(store.footerImage).toBeNull()
+    expect(store.moduleDecorationImage).toBeNull()
+    expect(store.appliedModuleDecorationImage).toBeNull()
+    expect(store.modules).toHaveLength(0)
+    expect(store.appliedModules).toHaveLength(0)
+    expect(store.textBoxes).toHaveLength(0)
+    expect(store.assetStats).toBeNull()
+    expect(store.errors).toEqual([])
+    expect(store.imports).toEqual({
+      header: null,
+      footer: null,
+      assetsFolder: null,
+      assetsArchive: null,
+      config: null,
+    })
+    expect(store.psbImport).toMatchObject({
+      sourcePath: '',
+      result: null,
+      warnings: [],
+      error: null,
+      parsedAt: null,
+      isParsing: false,
+      status: 'idle',
+    })
+    expect(store.settings).toEqual(createDefaultSettings())
+    expect(store.appliedSettings).toEqual(createDefaultSettings())
+    expect(store.canUndo()).toBe(false)
+    expect(store.progress).toMatchObject({
+      stage: 'idle',
+      percent: 0,
+      message: '已重置工作区',
+    })
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:generated-1')
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:generated-2')
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:image-1.png')
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:decoration.png')
   })
 
   it('applies PSB template config patches directly while preserving missing fields', async () => {
@@ -212,5 +326,18 @@ describe('workspace render revision', () => {
     expect(store.appliedSettings.titleFontId).toBe('builtin:system-sans-serif')
     expect(store.errors).toEqual(['当前环境中缺少字体「Missing Custom Font」，已切换为默认字体「System Sans」'])
     expect(store.progress.message).toBe('历史配置已导入，缺失字体已回退，正在刷新预览')
+  })
+
+  it('imports workspace configs without a footer image', async () => {
+    const store = useWorkspaceStore()
+
+    await store.importWorkspaceConfig([workspaceConfigFile(createDefaultSettings(), null)])
+
+    expect(store.headerImage).toMatchObject({ name: 'header.png' })
+    expect(store.footerImage).toBeNull()
+    expect(store.imports.header?.name).toBe('header.png')
+    expect(store.imports.footer).toBeNull()
+    expect(store.errors).toEqual([])
+    expect(store.progress.message).toBe('历史配置已导入，正在刷新预览')
   })
 })

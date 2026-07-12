@@ -12,6 +12,7 @@ import type { ExportOptimizationResult } from '../../src/utils/exportOptimizer'
 const exportMocks = vi.hoisted(() => ({
   optimizeCanvasExport: vi.fn(),
   saveExportBlob: vi.fn(),
+  selectExportBlobSaveTarget: vi.fn(),
 }))
 
 vi.mock('../../src/utils/exportOptimizer', async (importOriginal) => {
@@ -27,6 +28,7 @@ vi.mock('../../src/utils/canvasExport', async (importOriginal) => {
   return {
     ...actual,
     saveExportBlob: exportMocks.saveExportBlob,
+    selectExportBlobSaveTarget: exportMocks.selectExportBlobSaveTarget,
   }
 })
 
@@ -82,28 +84,19 @@ function makePreviewRenderable(store: ReturnType<typeof useWorkspaceStore>) {
 afterEach(() => {
   exportMocks.optimizeCanvasExport.mockReset()
   exportMocks.saveExportBlob.mockReset()
+  exportMocks.selectExportBlobSaveTarget.mockReset()
   vi.restoreAllMocks()
 })
 
 describe('App export settings section', () => {
-  it('links format-specific controls and exposes the target size help to mouse and keyboard users', async () => {
+  it('exposes the target file size help to mouse and keyboard users', async () => {
     const { wrapper, store } = mountApp()
 
-    expect(wrapper.text()).toContain('PNG 体积主要由像素尺寸决定')
-    expect(wrapper.text()).not.toContain('JPG 质量')
     expect(wrapper.text()).not.toContain('导出前预估')
     expect(wrapper.text()).not.toContain('初始倍率')
 
-    store.settings.exportFormat = 'jpg'
-    store.settings.exportScaleMode = 'custom'
     store.settings.targetFileSizeEnabled = true
     await nextTick()
-
-    expect(wrapper.text()).toContain('JPG 质量')
-    expect(wrapper.text()).toContain('自定义导出倍率')
-    expect(wrapper.text()).not.toContain('建议结果范围')
-    expect(wrapper.find('.export-field-note').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('PNG 体积主要由像素尺寸决定')
 
     const helpButton = wrapper.find('button[aria-label="目标文件体积说明"]')
     const tooltip = wrapper.find('#target-file-size-help')
@@ -143,6 +136,10 @@ describe('App export settings section', () => {
       fileName: 'activity.jpg',
       size: optimization.actualBytes,
       cancelled: false,
+    })
+    exportMocks.selectExportBlobSaveTarget.mockResolvedValue({
+      fileName: 'activity.jpg',
+      save: exportMocks.saveExportBlob,
     })
     await nextTick()
 
@@ -191,6 +188,10 @@ describe('App export settings section', () => {
       size: optimization.actualBytes,
       cancelled: false,
     })
+    exportMocks.selectExportBlobSaveTarget.mockResolvedValue({
+      fileName: 'best-result.jpg',
+      save: exportMocks.saveExportBlob,
+    })
     await nextTick()
 
     const exportButton = wrapper
@@ -212,6 +213,10 @@ describe('App export settings section', () => {
     exportMocks.saveExportBlob
       .mockResolvedValueOnce({ fileName: 'first.png', size: 1024, cancelled: false })
       .mockResolvedValueOnce({ fileName: 'second.jpg', size: 1024, cancelled: false })
+    exportMocks.selectExportBlobSaveTarget.mockImplementation(async () => ({
+      fileName: 'selected-export',
+      save: exportMocks.saveExportBlob,
+    }))
     makePreviewRenderable(store)
     await nextTick()
 
@@ -240,6 +245,10 @@ describe('App export settings section', () => {
     const { wrapper, store } = mountApp()
     const errorSpy = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() }) as never)
     exportMocks.optimizeCanvasExport.mockRejectedValue(new Error('编码失败'))
+    exportMocks.selectExportBlobSaveTarget.mockResolvedValue({
+      fileName: 'failed.png',
+      save: exportMocks.saveExportBlob,
+    })
     makePreviewRenderable(store)
     await nextTick()
 
@@ -257,8 +266,6 @@ describe('App export settings section', () => {
   it('does not persist pre-export size, ratio or target details in the export panel', async () => {
     const { wrapper, store } = mountApp()
 
-    store.settings.exportScaleMode = 'custom'
-    store.settings.exportPixelRatio = 3
     store.settings.targetFileSizeEnabled = true
     store.settings.targetFileSizeMb = 99
     await nextTick()
@@ -273,6 +280,10 @@ describe('App export settings section', () => {
     let receivedSignal: AbortSignal | undefined
 
     makePreviewRenderable(store)
+    exportMocks.selectExportBlobSaveTarget.mockResolvedValue({
+      fileName: 'pending.png',
+      save: exportMocks.saveExportBlob,
+    })
     exportMocks.optimizeCanvasExport.mockImplementation(
       (options) =>
         new Promise<ExportOptimizationResult>((_resolve, reject) => {

@@ -1,15 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
 import type {
   ExportPsbLayerImageResult,
   PsbParseErrorDto,
   PsbParseResult,
 } from '../types/psb'
-
-const PHOTOSHOP_DOCUMENT_FILTER = {
-  name: 'Photoshop Document',
-  extensions: ['psb', 'psd'],
-}
 
 export class PsbImportError extends Error {
   dto: PsbParseErrorDto | null
@@ -30,16 +24,11 @@ export async function selectPsbFile(): Promise<string | null> {
     throw new PsbImportError('PSB/PSD 结构解析需要在桌面端使用')
   }
 
-  const selected = await open({
-    multiple: false,
-    filters: [PHOTOSHOP_DOCUMENT_FILTER],
-  })
-
-  if (!selected) {
-    return null
+  try {
+    return await invoke<string | null>('select_psb_file')
+  } catch (error) {
+    throw new PsbImportError(errorMessage(error, 'PSB/PSD 文件选择失败'))
   }
-
-  return Array.isArray(selected) ? selected[0] ?? null : selected
 }
 
 export async function parsePsb(path: string): Promise<PsbParseResult> {
@@ -117,4 +106,11 @@ function isPsbParseErrorDto(error: unknown): error is PsbParseErrorDto {
     typeof candidate.offset === 'number' &&
     typeof candidate.message === 'string'
   )
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.message) {
+    return error.message
+  }
+  return typeof error === 'string' && error ? error : fallback
 }

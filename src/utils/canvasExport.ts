@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core'
-import { save } from '@tauri-apps/plugin-dialog'
 import type { LayoutRect, LongImageLayout, WorkspaceSettings } from '../types/workspace'
 import { ensureFileExtension } from './configFile'
 
@@ -29,6 +28,11 @@ export interface CanvasExportResult {
   size: number
   cancelled: boolean
   path?: string
+}
+
+export interface CanvasExportSaveTarget {
+  fileName: string
+  save: (blob: Blob) => Promise<CanvasExportResult>
 }
 
 const MAX_CANVAS_SIDE = 32_767
@@ -98,36 +102,10 @@ export async function encodeCanvasToBlob(canvas: HTMLCanvasElement, options: Can
 }
 
 export async function saveExportBlob(blob: Blob, options: ExportBlobSaveOptions) {
-  const extension = options.format === 'jpg' ? 'jpg' : 'png'
-  const fileName = ensureFileExtension(options.fileName, extension, 'activity-long-image')
-
-  if (isTauriDesktopRuntime()) {
-    return exportBlobWithTauriSaveDialog(blob, fileName, options.format)
-  }
-
-  if (canUseBrowserSavePicker()) {
-    return exportBlobWithBrowserSavePicker(blob, fileName, options.format)
-  }
-
-  return exportBlobWithDownloadLink(blob, fileName)
-}
-
-async function exportBlobWithTauriSaveDialog(
-  blob: Blob,
-  fileName: string,
-  format: WorkspaceSettings['exportFormat'],
-): Promise<CanvasExportResult> {
-  const selectedPath = await save({
-    defaultPath: fileName,
-    filters: [
-      {
-        name: format === 'jpg' ? 'JPEG Image' : 'PNG Image',
-        extensions: [format === 'jpg' ? 'jpg' : 'png'],
-      },
-    ],
-  })
-
-  if (!selectedPath) {
+  const target = await selectExportBlobSaveTarget(options)
+  if (!target) {
+    const extension = options.format === 'jpg' ? 'jpg' : 'png'
+    const fileName = ensureFileExtension(options.fileName, extension, 'activity-long-image')
     return {
       fileName,
       size: blob.size,
@@ -135,27 +113,69 @@ async function exportBlobWithTauriSaveDialog(
     }
   }
 
-  const finalPath = ensurePathExtension(selectedPath, format === 'jpg' ? 'jpg' : 'png')
-  const result = await invoke<{ path: string; byteLength: number }>('save_export_file', {
-    input: {
-      path: finalPath,
-      base64: await blobToBase64(blob),
-    },
-  })
+  return target.save(blob)
+}
+
+export async function selectExportBlobSaveTarget(options: ExportBlobSaveOptions): Promise<CanvasExportSaveTarget | null> {
+  const extension = options.format === 'jpg' ? 'jpg' : 'png'
+  const fileName = ensureFileExtension(options.fileName, extension, 'activity-long-image')
+
+  if (isTauriDesktopRuntime()) {
+    return selectTauriExportSaveTarget(fileName, options.format)
+  }
+
+  if (canUseBrowserSavePicker()) {
+    return selectBrowserExportSaveTarget(fileName, options.format)
+  }
 
   return {
-    fileName: getPathFileName(result.path) || fileName,
-    size: result.byteLength || blob.size,
-    cancelled: false,
-    path: result.path,
+    fileName,
+    save: (blob) => Promise.resolve(exportBlobWithDownloadLink(blob, fileName)),
   }
 }
 
-async function exportBlobWithBrowserSavePicker(
-  blob: Blob,
+async function selectTauriExportSaveTarget(
   fileName: string,
   format: WorkspaceSettings['exportFormat'],
-): Promise<CanvasExportResult> {
+): Promise<CanvasExportSaveTarget | null> {
+  const extension = format === 'jpg' ? 'jpg' : 'png'
+  const selectedPath = await invoke<string | null>('select_export_save_path', {
+    input: {
+      defaultFileName: fileName,
+      filterName: format === 'jpg' ? 'JPEG Image' : 'PNG Image',
+      extensions: [extension],
+    },
+  })
+
+  if (!selectedPath) {
+    return null
+  }
+
+  const finalPath = ensurePathExtension(selectedPath, extension)
+  return {
+    fileName: getPathFileName(finalPath) || fileName,
+    save: async (blob) => {
+      const result = await invoke<{ path: string; byteLength: number }>('save_export_file', {
+        input: {
+          path: finalPath,
+          base64: await blobToBase64(blob),
+        },
+      })
+
+      return {
+        fileName: getPathFileName(result.path) || fileName,
+        size: result.byteLength || blob.size,
+        cancelled: false,
+        path: result.path,
+      }
+    },
+  }
+}
+
+async function selectBrowserExportSaveTarget(
+  fileName: string,
+  format: WorkspaceSettings['exportFormat'],
+): Promise<CanvasExportSaveTarget | null> {
   try {
     const handle = await (window as unknown as Window & BrowserSavePickerWindow).showSaveFilePicker({
       suggestedName: fileName,
@@ -168,22 +188,24 @@ async function exportBlobWithBrowserSavePicker(
         },
       ],
     })
-    const writable = await handle.createWritable()
-    await writable.write(blob)
-    await writable.close()
 
     return {
       fileName: handle.name || fileName,
-      size: blob.size,
-      cancelled: false,
+      save: async (blob) => {
+        const writable = await handle.createWritable()
+        await writable.write(blob)
+        await writable.close()
+
+        return {
+          fileName: handle.name || fileName,
+          size: blob.size,
+          cancelled: false,
+        }
+      },
     }
   } catch (error) {
     if (isAbortError(error)) {
-      return {
-        fileName,
-        size: blob.size,
-        cancelled: true,
-      }
+      return null
     }
 
     throw error

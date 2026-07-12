@@ -11,12 +11,7 @@ import {
 } from '../../src/utils/canvasExport'
 import type { LongImageLayout } from '../../src/types/workspace'
 
-const saveMock = vi.hoisted(() => vi.fn())
 const invokeMock = vi.hoisted(() => vi.fn())
-
-vi.mock('@tauri-apps/plugin-dialog', () => ({
-  save: saveMock,
-}))
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
@@ -68,7 +63,6 @@ function layout(width: number, height: number, sourceWidth = width, sourceHeight
 }
 
 beforeEach(() => {
-  saveMock.mockReset()
   invokeMock.mockReset()
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
   delete (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker
@@ -123,7 +117,6 @@ describe('canvas export safeguards', () => {
 
     expect(png.toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png', undefined)
     expect(jpg.toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/jpeg', 0.73)
-    expect(saveMock).not.toHaveBeenCalled()
     expect(invokeMock).not.toHaveBeenCalled()
     expect(createObjectUrlSpy).not.toHaveBeenCalled()
   })
@@ -144,22 +137,26 @@ describe('canvas export safeguards', () => {
       value: {},
       configurable: true,
     })
-    saveMock.mockResolvedValue('G:\\exports\\activity')
-    invokeMock.mockResolvedValue({
-      path: 'G:\\exports\\activity.png',
-      byteLength: blob.size,
-    })
+    invokeMock
+      .mockResolvedValueOnce('G:\\exports\\activity')
+      .mockResolvedValueOnce({
+        path: 'G:\\exports\\activity.png',
+        byteLength: blob.size,
+      })
 
     const result = await saveExportBlob(blob, {
       format: 'png',
       fileName: 'activity',
     })
 
-    expect(saveMock).toHaveBeenCalledWith({
-      defaultPath: 'activity.png',
-      filters: [{ name: 'PNG Image', extensions: ['png'] }],
+    expect(invokeMock).toHaveBeenNthCalledWith(1, 'select_export_save_path', {
+      input: {
+        defaultFileName: 'activity.png',
+        filterName: 'PNG Image',
+        extensions: ['png'],
+      },
     })
-    expect(invokeMock).toHaveBeenCalledWith('save_export_file', {
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'save_export_file', {
       input: {
         path: 'G:\\exports\\activity.png',
         base64: 'aW1hZ2U=',
@@ -178,14 +175,21 @@ describe('canvas export safeguards', () => {
       value: {},
       configurable: true,
     })
-    saveMock.mockResolvedValue(null)
+    invokeMock.mockResolvedValue(null)
 
     const result = await saveExportBlob(new Blob(['image'], { type: 'image/png' }), {
       format: 'png',
       fileName: 'activity',
     })
 
-    expect(invokeMock).not.toHaveBeenCalled()
+    expect(invokeMock).toHaveBeenCalledOnce()
+    expect(invokeMock).toHaveBeenCalledWith('select_export_save_path', {
+      input: {
+        defaultFileName: 'activity.png',
+        filterName: 'PNG Image',
+        extensions: ['png'],
+      },
+    })
     expect(result).toMatchObject({
       fileName: 'activity.png',
       cancelled: true,

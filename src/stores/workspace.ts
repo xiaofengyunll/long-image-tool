@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   filesToNormalizedAssets,
@@ -12,8 +12,8 @@ import {
 } from '../utils/fileImport'
 import {
   configPayloadToTemplateImage,
-  downloadWorkspaceConfigFile,
   readWorkspaceConfigFile,
+  selectWorkspaceConfigSaveTarget,
   templateImageToConfigPayload,
 } from '../utils/configFile'
 import { normalizePsbImportError, parsePsb, selectPsbFile } from '../utils/psbImport'
@@ -30,7 +30,8 @@ import { clearCanvasImageCache } from '../utils/canvasRenderer'
 import { createUndoStack } from '../utils/undoStack'
 import { resolveAvailableTitleFontReference } from '../utils/fontRuntime'
 import { computeLongImageLayout } from '../utils/layout'
-import { createDefaultTextBoxStyle, generateTextBoxId } from '../types/textBox'
+import { configPayloadToTextBox, textBoxToTemplateConfigPayload } from '../utils/textBoxConfig'
+import { createDefaultTextBoxStyle, generateTextBoxId, normalizeTextBoxStyle } from '../types/textBox'
 import type {
   AssetImportStats,
   ConfigTextBoxPayload,
@@ -63,6 +64,33 @@ const createSummary = (files: FileList | File[]): ImportedFileSummary => {
     updatedAt: formatTime(),
   }
 }
+
+interface UpdateTextBoxOptions {
+  refreshPreview?: boolean
+  recordUndo?: boolean
+}
+
+interface SerializeUndoStateOverrides {
+  settings?: WorkspaceSettings
+  textBoxes?: TextBox[]
+}
+
+interface ImportNormalizedAssetsOptions {
+  importSlot: 'assetsFolder' | 'assetsArchive'
+  importSummary: ImportedFileSummary
+  sourceName: string
+}
+
+interface PushUndoSnapshotOptions {
+  coalesceKey?: string
+}
+
+interface UndoCoalesceEntry {
+  key: string
+  updatedAt: number
+}
+
+const UNDO_COALESCE_WINDOW_MS = 600
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const settings = reactive<WorkspaceSettings>(createDefaultSettings())
@@ -115,7 +143,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const estimatedCanvasHeight = computed(() => Math.round(longImageLayout.value.height))
   const estimatedLayoutRows = computed(() => longImageLayout.value.stats.rowCount)
 
-  const hasRequiredImages = computed(() => Boolean(headerImage.value && footerImage.value))
+  const hasRequiredImages = computed(() => Boolean(headerImage.value))
   const hasPendingSettings = computed(
     () =>
       !areSettingsEqual(settings, appliedSettings) ||
@@ -170,7 +198,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
       progress.stage = hasRequiredImages.value ? 'ready' : 'importing'
       progress.percent = hasRequiredImages.value ? 35 : 18
-      progress.message = hasRequiredImages.value ? '头尾模板已就绪' : '继续导入头尾模板'
+      progress.message = hasRequiredImages.value ? '模板已就绪' : '继续导入头部模板'
     } catch (error) {
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl)
@@ -184,12 +212,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       return
     }
 
-    imports.assetsFolder = createSummary(files)
+    const importSummary = createSummary(files)
     progress.stage = 'importing'
     progress.percent = 5
     progress.message = '正在解析素材文件夹'
 
-    await importNormalizedAssets(filesToNormalizedAssets(files), imports.assetsFolder.name)
+    await importNormalizedAssets(filesToNormalizedAssets(files), {
+      importSlot: 'assetsFolder',
+      importSummary,
+      sourceName: importSummary.name,
+    })
   }
 
   async function importAssetArchive(files: FileList | File[] | null) {
@@ -203,7 +235,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       return
     }
 
-    imports.assetsArchive = createSummary([firstFile])
+    const importSummary = createSummary([firstFile])
     progress.stage = 'importing'
     progress.percent = 5
     progress.message = `正在读取 ${getArchiveFormatLabel(firstFile)} 压缩包`
@@ -213,7 +245,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         progress.percent = total === 0 ? 10 : Math.round((done / total) * 35)
         progress.message = message
       })
-      await importNormalizedAssets(normalizedBundle.assets, firstFile.name, normalizedBundle.knownModuleNames)
+      await importNormalizedAssets(normalizedBundle.assets, {
+        importSlot: 'assetsArchive',
+        importSummary,
+        sourceName: firstFile.name,
+      }, normalizedBundle.knownModuleNames)
     } catch (error) {
       setError(error instanceof Error ? error.message : '素材压缩包解析失败')
     }
@@ -247,7 +283,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
 
     const firstFile = files[0]
-    imports.config = createSummary([firstFile])
+    const importSummary = createSummary([firstFile])
     progress.stage = 'importing'
     progress.percent = 10
     progress.message = '正在读取历史配置'
@@ -263,7 +299,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       nextSettings.titleFontId = resolvedFont.titleFontId
       nextSettings.titleFontName = resolvedFont.titleFontName
       nextHeaderImage = await configPayloadToTemplateImage(config.headerImage)
-      nextFooterImage = await configPayloadToTemplateImage(config.footerImage)
+      nextFooterImage = config.footerImage ? await configPayloadToTemplateImage(config.footerImage) : null
       nextDecorationImage = config.moduleHeaderDecorationImage
         ? await configPayloadToTemplateImage(config.moduleHeaderDecorationImage)
         : null
@@ -277,19 +313,21 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       ])
       Object.assign(settings, cloneSettings(nextSettings))
       Object.assign(appliedSettings, cloneSettings(nextSettings))
+      resetSettingsUndoBaseline()
       headerImage.value = nextHeaderImage
       footerImage.value = nextFooterImage
       moduleDecorationImage.value = nextDecorationImage
       appliedModuleDecorationImage.value = nextDecorationImage
+      imports.config = importSummary
       imports.header = createTemplateSummary(nextHeaderImage)
-      imports.footer = createTemplateSummary(nextFooterImage)
+      imports.footer = nextFooterImage ? createTemplateSummary(nextFooterImage) : null
 
-      if (config.textBoxes && Array.isArray(config.textBoxes)) {
-        textBoxes.value = config.textBoxes.map((tb: ConfigTextBoxPayload) => ({
-          ...tb,
-          id: generateTextBoxId(),
-        }))
-      }
+      const layoutForTextBoxImport = longImageLayout.value
+      textBoxes.value = (config.textBoxes ?? []).map((tb: ConfigTextBoxPayload) => ({
+        ...configPayloadToTextBox(tb, layoutForTextBoxImport),
+        id: generateTextBoxId(),
+        style: normalizeTextBoxStyle(tb.style),
+      }))
 
       clearCanvasImageCache()
       bumpRenderRevision()
@@ -350,8 +388,20 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function exportWorkspaceConfig() {
-    if (!headerImage.value || !footerImage.value) {
-      throw new Error('请先导入头部模板和尾部模板后再导出配置')
+    if (!headerImage.value) {
+      throw new Error('请先导入头部模板后再导出配置')
+    }
+
+    const saveTarget = await selectWorkspaceConfigSaveTarget(settings.configExportFileName)
+    if (!saveTarget) {
+      progress.stage = 'ready'
+      progress.percent = 100
+      progress.message = '已取消配置文件导出'
+      return {
+        fileName: settings.configExportFileName,
+        size: 0,
+        cancelled: true,
+      }
     }
 
     progress.stage = 'rendering'
@@ -364,28 +414,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       version: 1,
       exportedAt: new Date().toISOString(),
       headerImage: await templateImageToConfigPayload(headerImage.value),
-      footerImage: await templateImageToConfigPayload(footerImage.value),
+      footerImage: footerImage.value ? await templateImageToConfigPayload(footerImage.value) : null,
       moduleHeaderDecorationImage: appliedModuleDecorationImage.value
         ? await templateImageToConfigPayload(appliedModuleDecorationImage.value)
         : null,
       settings: exportedSettings,
-      textBoxes: textBoxes.value.map(tb => ({
-        text: tb.text,
-        x: tb.x,
-        y: tb.y,
-        width: tb.width,
-        height: tb.height,
-        style: tb.style,
-      })),
+      textBoxes: textBoxes.value.flatMap((textBox) => {
+        const payload = textBoxToTemplateConfigPayload(textBox, longImageLayout.value)
+        return payload ? [payload] : []
+      }),
     }
 
-    const result = await downloadWorkspaceConfigFile(config, settings.configExportFileName)
-    if (result.cancelled) {
-      progress.stage = 'ready'
-      progress.percent = 100
-      progress.message = '已取消配置文件导出'
-      return result
-    }
+    const result = await saveTarget.save(config)
 
     progress.stage = 'done'
     progress.percent = 100
@@ -403,6 +443,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     // Only write to settings if values differ — avoids re-triggering the watch
     if (!areSettingsEqual(settings, normalizedSettings)) {
       Object.assign(settings, cloneSettings(normalizedSettings))
+      resetSettingsUndoBaseline()
     }
     Object.assign(appliedSettings, cloneSettings(normalizedSettings))
     appliedModules.value = cloneModules(modules.value)
@@ -460,6 +501,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     pushUndoSnapshot()
     Object.assign(settings, cloneSettings(nextSettings))
     Object.assign(appliedSettings, cloneSettings(nextSettings))
+    resetSettingsUndoBaseline()
 
     if (nextHeaderImage) {
       replacedImages.push(headerImage.value)
@@ -515,22 +557,47 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function resetSettings() {
     const defaultSettings = createDefaultSettings()
-    pushUndoSnapshot()
+
+    releaseUniqueImages([
+      headerImage.value,
+      footerImage.value,
+      moduleDecorationImage.value,
+      appliedModuleDecorationImage.value,
+    ])
+    releaseModules()
+
     Object.assign(settings, cloneSettings(defaultSettings))
     Object.assign(appliedSettings, cloneSettings(defaultSettings))
-    if (moduleDecorationImage.value?.objectUrl === appliedModuleDecorationImage.value?.objectUrl) {
-      releaseTemplateImage(moduleDecorationImage.value)
-    } else {
-      releaseTemplateImage(moduleDecorationImage.value)
-      releaseTemplateImage(appliedModuleDecorationImage.value)
-    }
+    Object.assign(imports, {
+      header: null,
+      footer: null,
+      assetsFolder: null,
+      assetsArchive: null,
+      config: null,
+    })
+
+    headerImage.value = null
+    footerImage.value = null
     moduleDecorationImage.value = null
     appliedModuleDecorationImage.value = null
+    assetStats.value = null
+    errors.value = []
+    textBoxes.value = []
+    psbImport.sourcePath = ''
+    psbImport.result = null
+    psbImport.warnings = []
+    psbImport.error = null
+    psbImport.parsedAt = null
+    psbImport.isParsing = false
+    psbImport.status = 'idle'
+
+    undoStack.clear()
+    resetSettingsUndoBaseline()
     clearCanvasImageCache()
     bumpRenderRevision()
     progress.stage = 'idle'
     progress.percent = 0
-    progress.message = '已恢复默认配置'
+    progress.message = '已重置工作区'
   }
 
   async function importModuleDecorationImage(files: FileList | File[] | null) {
@@ -632,25 +699,32 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   async function importNormalizedAssets(
     assets: ReturnType<typeof filesToNormalizedAssets>,
-    sourceName: string,
+    options: ImportNormalizedAssetsOptions,
     knownModuleNames: string[] = [],
   ) {
     try {
-      releaseModules()
       errors.value = []
-      pushUndoSnapshot()
       const result = await parseAssets(assets, knownModuleNames, ({ done, total, message }) => {
         progress.stage = 'importing'
         progress.percent = total === 0 ? 40 : 40 + Math.round((done / total) * 50)
         progress.message = message
       })
 
+      if (result.modules.length === 0) {
+        bumpRenderRevision()
+        setError('未识别到有效模块图片，请确认图片位于第一层模块文件夹内')
+        return
+      }
+
+      pushUndoSnapshot()
+      releaseModules()
+      setAssetImportSummary(options.importSlot, options.importSummary)
       modules.value = result.modules
       appliedModules.value = cloneModules(result.modules)
       moduleCount.value = result.modules.length
       imageCount.value = result.imageFiles
       assetStats.value = {
-        sourceName,
+        sourceName: options.sourceName,
         totalFiles: result.totalFiles,
         imageFiles: result.imageFiles,
         ignoredFiles: result.ignoredFiles,
@@ -664,18 +738,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         errors.value.push('检测到嵌套压缩包，已按非图片文件忽略')
       }
 
-      if (result.modules.length === 0) {
-        bumpRenderRevision()
-        setError('未识别到有效模块图片，请确认图片位于第一层模块文件夹内')
-        return
-      }
       bumpRenderRevision()
 
       progress.stage = 'ready'
       progress.percent = 100
       progress.message = `已识别 ${result.modules.length} 个模块、${result.imageFiles} 张图片`
     } catch (error) {
-      releaseModules()
       bumpRenderRevision()
       setError(error instanceof Error ? error.message : '素材解析失败')
     }
@@ -686,6 +754,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     progress.stage = 'error'
     progress.percent = 0
     progress.message = message
+  }
+
+  function setAssetImportSummary(slot: 'assetsFolder' | 'assetsArchive', summary: ImportedFileSummary) {
+    imports.assetsFolder = slot === 'assetsFolder' ? summary : null
+    imports.assetsArchive = slot === 'assetsArchive' ? summary : null
   }
 
   function releaseTemplateImage(image: TemplateImage | null) {
@@ -758,9 +831,42 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     bumpRenderRevision()
   }
 
-  function updateTextBox(id: string, patch: Partial<TextBox>) {
-    textBoxes.value = textBoxes.value.map(tb => tb.id === id ? { ...tb, ...patch } : tb)
-    bumpRenderRevision()
+  function updateTextBox(id: string, patch: Partial<TextBox>, options: UpdateTextBoxOptions = {}) {
+    const previousTextBoxes = textBoxes.value
+    let hasChanged = false
+    let changedPaths: string[] = []
+    const nextTextBoxes = previousTextBoxes.map((tb) => {
+      if (tb.id !== id) {
+        return tb
+      }
+
+      const nextTextBox = {
+        ...tb,
+        ...patch,
+        style: patch.style ? normalizeTextBoxStyle(patch.style) : tb.style,
+      }
+      if (shouldClearTextBoxAnchor(patch)) {
+        delete nextTextBox.anchor
+      } else if (tb.anchor && patch.height !== undefined) {
+        nextTextBox.anchor = updateTextBoxAnchorHeight(tb.anchor, Number(patch.height))
+      }
+      changedPaths = getChangedTextBoxPaths(tb, nextTextBox)
+      hasChanged = changedPaths.length > 0
+      return nextTextBox
+    })
+
+    if (!hasChanged) {
+      return
+    }
+
+    if (options.recordUndo !== false) {
+      pushUndoSnapshot({ textBoxes: previousTextBoxes }, { coalesceKey: `textBox:${id}:${changedPaths.join('|')}` })
+    }
+
+    textBoxes.value = nextTextBoxes
+    if (options.refreshPreview !== false) {
+      bumpRenderRevision()
+    }
   }
 
   function removeTextBox(id: string) {
@@ -770,14 +876,151 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function bumpRenderRevision() {
+    syncAnchoredTextBoxesToLayout()
     renderRevision.value += 1
   }
 
-  const undoStack = createUndoStack({ maxSteps: 30 })
+  function syncAnchoredTextBoxesToLayout() {
+    if (!textBoxes.value.some((textBox) => textBox.anchor)) {
+      return
+    }
 
-  function serializeUndoState(): string {
+    const layout = longImageLayout.value
+    let hasChanged = false
+    const nextTextBoxes = textBoxes.value.map((textBox) => {
+      if (!textBox.anchor) {
+        return textBox
+      }
+
+      const resolved = configPayloadToTextBox(
+        {
+          coordinateSpace: textBox.anchor.coordinateSpace,
+          text: textBox.text,
+          x: textBox.anchor.x,
+          y: textBox.anchor.y,
+          width: textBox.anchor.width,
+          height: textBox.anchor.height,
+          style: textBox.style,
+        },
+        layout,
+      )
+      const nextTextBox = {
+        ...textBox,
+        x: resolved.x,
+        y: resolved.y,
+        width: resolved.width,
+        height: resolved.height,
+      }
+
+      hasChanged =
+        hasChanged ||
+        textBox.x !== nextTextBox.x ||
+        textBox.y !== nextTextBox.y ||
+        textBox.width !== nextTextBox.width ||
+        textBox.height !== nextTextBox.height
+
+      return nextTextBox
+    })
+
+    if (hasChanged) {
+      textBoxes.value = nextTextBoxes
+    }
+  }
+
+  function areTextBoxesEqual(first: TextBox, second: TextBox) {
+    return (
+      first.id === second.id &&
+      first.text === second.text &&
+      first.x === second.x &&
+      first.y === second.y &&
+      first.width === second.width &&
+      first.height === second.height &&
+      first.style.fontFamily === second.style.fontFamily &&
+      first.style.fontSize === second.style.fontSize &&
+      first.style.lineHeight === second.style.lineHeight &&
+      first.style.color === second.style.color &&
+      first.style.bold === second.style.bold &&
+      first.style.italic === second.style.italic &&
+      first.style.textAlign === second.style.textAlign
+    )
+  }
+
+  function getChangedTextBoxPaths(first: TextBox, second: TextBox) {
+    const paths: string[] = []
+
+    if (first.text !== second.text) paths.push('text')
+    if (first.x !== second.x) paths.push('x')
+    if (first.y !== second.y) paths.push('y')
+    if (first.width !== second.width) paths.push('width')
+    if (first.height !== second.height) paths.push('height')
+    if (first.style.fontFamily !== second.style.fontFamily) paths.push('style.fontFamily')
+    if (first.style.fontSize !== second.style.fontSize) paths.push('style.fontSize')
+    if (first.style.lineHeight !== second.style.lineHeight) paths.push('style.lineHeight')
+    if (first.style.color !== second.style.color) paths.push('style.color')
+    if (first.style.bold !== second.style.bold) paths.push('style.bold')
+    if (first.style.italic !== second.style.italic) paths.push('style.italic')
+    if (first.style.textAlign !== second.style.textAlign) paths.push('style.textAlign')
+    if (JSON.stringify(first.anchor ?? null) !== JSON.stringify(second.anchor ?? null)) paths.push('anchor')
+
+    return paths
+  }
+
+  function shouldClearTextBoxAnchor(patch: Partial<TextBox>) {
+    return patch.x !== undefined || patch.y !== undefined || patch.width !== undefined
+  }
+
+  function updateTextBoxAnchorHeight(anchor: NonNullable<TextBox['anchor']>, height: number) {
+    if (anchor.coordinateSpace === 'header') {
+      const scale = longImageLayout.value.header?.scale ?? 1
+      return {
+        ...anchor,
+        height: scale > 0 ? height / scale : height,
+      }
+    }
+
+    return {
+      ...anchor,
+      height,
+    }
+  }
+
+  function getChangedSettingPaths(first: WorkspaceSettings, second: WorkspaceSettings) {
+    return getChangedObjectPaths(first, second, 'settings')
+  }
+
+  function getChangedObjectPaths(first: unknown, second: unknown, prefix: string): string[] {
+    if (Object.is(first, second)) {
+      return []
+    }
+
+    if (Array.isArray(first) || Array.isArray(second)) {
+      return JSON.stringify(first) === JSON.stringify(second) ? [] : [prefix]
+    }
+
+    if (!isPlainRecord(first) || !isPlainRecord(second)) {
+      return [prefix]
+    }
+
+    const keys = new Set([...Object.keys(first), ...Object.keys(second)])
+    const paths: string[] = []
+    for (const key of keys) {
+      paths.push(...getChangedObjectPaths(first[key], second[key], `${prefix}.${key}`))
+    }
+    return paths
+  }
+
+  function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  }
+
+  const undoStack = createUndoStack({ maxSteps: 50, keepLastSnapshot: false })
+  let settingsUndoBaseline = cloneSettings(settings)
+  let lastUndoCoalesceEntry: UndoCoalesceEntry | null = null
+
+  function serializeUndoState(overrides: SerializeUndoStateOverrides = {}): string {
     return JSON.stringify({
-      settings: cloneSettings(settings),
+      settings: cloneSettings(overrides.settings ?? settings),
+      imports: { ...imports },
       modules: modules.value.map((m) => ({
         id: m.id,
         order: m.order,
@@ -787,13 +1030,49 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       headerImage: headerImage.value ? { ...headerImage.value } : null,
       footerImage: footerImage.value ? { ...footerImage.value } : null,
       decorationImage: moduleDecorationImage.value ? { ...moduleDecorationImage.value } : null,
-      textBoxes: textBoxes.value,
+      assetStats: assetStats.value ? { ...assetStats.value } : null,
+      textBoxes: overrides.textBoxes ?? textBoxes.value,
     })
   }
 
-  function pushUndoSnapshot() {
-    undoStack.push(serializeUndoState())
+  function pushUndoSnapshot(overrides: SerializeUndoStateOverrides = {}, options: PushUndoSnapshotOptions = {}) {
+    const now = Date.now()
+    if (
+      options.coalesceKey &&
+      lastUndoCoalesceEntry?.key === options.coalesceKey &&
+      now - lastUndoCoalesceEntry.updatedAt <= UNDO_COALESCE_WINDOW_MS
+    ) {
+      lastUndoCoalesceEntry.updatedAt = now
+      return
+    }
+
+    undoStack.push(serializeUndoState(overrides))
+    lastUndoCoalesceEntry = options.coalesceKey
+      ? {
+          key: options.coalesceKey,
+          updatedAt: now,
+        }
+      : null
   }
+
+  function resetSettingsUndoBaseline() {
+    settingsUndoBaseline = cloneSettings(settings)
+    lastUndoCoalesceEntry = null
+  }
+
+  watch(
+    settings,
+    () => {
+      const previousSettings = settingsUndoBaseline
+      const currentSettings = cloneSettings(settings)
+      const changedPaths = getChangedSettingPaths(previousSettings, currentSettings)
+      if (changedPaths.length > 0) {
+        pushUndoSnapshot({ settings: previousSettings }, { coalesceKey: changedPaths.join('|') })
+      }
+      settingsUndoBaseline = currentSettings
+    },
+    { deep: true },
+  )
 
   function undo() {
     const snapshot = undoStack.pop()
@@ -803,6 +1082,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const state = JSON.parse(snapshot.data)
       Object.assign(settings, cloneSettings(state.settings))
       Object.assign(appliedSettings, cloneSettings(state.settings))
+      resetSettingsUndoBaseline()
+
+      // Restore imports
+      if (state.imports) {
+        Object.assign(imports, state.imports)
+      }
+
       modules.value = state.modules
         .map((m: any) => {
           const existing = modules.value.find((x) => x.id === m.id)
@@ -840,10 +1126,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
       moduleCount.value = modules.value.length
       imageCount.value = modules.value.reduce((sum, m) => sum + m.images.length, 0)
+      assetStats.value = state.assetStats ? { ...state.assetStats } : null
 
       // Restore text boxes
       if (Array.isArray(state.textBoxes)) {
-        textBoxes.value = state.textBoxes
+        textBoxes.value = state.textBoxes.map((tb: TextBox) => ({
+          ...tb,
+          style: normalizeTextBoxStyle(tb.style),
+        }))
       }
 
       bumpRenderRevision()

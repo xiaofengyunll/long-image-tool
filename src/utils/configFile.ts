@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
-import { save } from '@tauri-apps/plugin-dialog'
-import type { ConfigImagePayload, TemplateImage, WorkspaceConfigFile } from '../types/workspace'
+import { normalizeTextBoxStyle } from '../types/textBox'
+import type { ConfigImagePayload, ConfigTextBoxCoordinateSpace, ConfigTextBoxPayload, TemplateImage, WorkspaceConfigFile } from '../types/workspace'
 import { normalizeImportedSettings } from './settings'
 
 const BYTES_PER_MIB = 1024 * 1024
@@ -15,6 +15,11 @@ export interface WorkspaceConfigExportResult {
   size: number
   cancelled: boolean
   path?: string
+}
+
+export interface WorkspaceConfigSaveTarget {
+  fileName: string
+  save: (config: WorkspaceConfigFile) => Promise<WorkspaceConfigExportResult>
 }
 
 export async function templateImageToConfigPayload(image: TemplateImage): Promise<ConfigImagePayload> {
@@ -72,8 +77,8 @@ async function validateWorkspaceConfigFile(value: unknown): Promise<WorkspaceCon
     throw new Error('配置文件版本不受支持')
   }
 
-  if (!value.headerImage || !value.footerImage || !value.settings) {
-    throw new Error('配置文件缺少头图、尾图或样式配置')
+  if (!value.headerImage || !value.settings) {
+    throw new Error('配置文件缺少头图或样式配置')
   }
 
   if (!isRecord(value.settings)) {
@@ -81,7 +86,10 @@ async function validateWorkspaceConfigFile(value: unknown): Promise<WorkspaceCon
   }
 
   const headerImage = await validateConfigImagePayload(value.headerImage, '头图')
-  const footerImage = await validateConfigImagePayload(value.footerImage, '尾图')
+  const footerImage =
+    value.footerImage === null || value.footerImage === undefined
+      ? null
+      : await validateConfigImagePayload(value.footerImage, '尾图')
   const moduleHeaderDecorationImage =
     value.moduleHeaderDecorationImage === null || value.moduleHeaderDecorationImage === undefined
       ? null
@@ -94,6 +102,7 @@ async function validateWorkspaceConfigFile(value: unknown): Promise<WorkspaceCon
     footerImage,
     moduleHeaderDecorationImage,
     settings: normalizeImportedSettings(value.settings),
+    textBoxes: validateConfigTextBoxes(value.textBoxes),
   }
 }
 
@@ -101,56 +110,75 @@ export async function downloadWorkspaceConfigFile(
   config: WorkspaceConfigFile,
   fileName: string,
 ): Promise<WorkspaceConfigExportResult> {
-  const finalFileName = ensureFileExtension(fileName, 'json', 'long-image-config')
-  const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' })
-
-  if (isTauriDesktopRuntime()) {
-    return saveConfigBlobWithTauriDialog(blob, finalFileName)
-  }
-
-  if (canUseBrowserSavePicker()) {
-    return saveConfigBlobWithBrowserPicker(blob, finalFileName)
-  }
-
-  return saveConfigBlobWithDownloadLink(blob, finalFileName)
-}
-
-async function saveConfigBlobWithTauriDialog(blob: Blob, fileName: string): Promise<WorkspaceConfigExportResult> {
-  const selectedPath = await save({
-    defaultPath: fileName,
-    filters: [
-      {
-        name: 'JSON Config',
-        extensions: ['json'],
-      },
-    ],
-  })
-
-  if (!selectedPath) {
+  const target = await selectWorkspaceConfigSaveTarget(fileName)
+  if (!target) {
+    const finalFileName = ensureFileExtension(fileName, 'json', 'long-image-config')
     return {
-      fileName,
-      size: blob.size,
+      fileName: finalFileName,
+      size: 0,
       cancelled: true,
     }
   }
 
-  const finalPath = ensurePathExtension(selectedPath, 'json')
-  const result = await invoke<{ path: string; byteLength: number }>('save_export_file', {
-    input: {
-      path: finalPath,
-      base64: await blobToBase64(blob),
-    },
-  })
+  return target.save(config)
+}
+
+export async function selectWorkspaceConfigSaveTarget(fileName: string): Promise<WorkspaceConfigSaveTarget | null> {
+  const finalFileName = ensureFileExtension(fileName, 'json', 'long-image-config')
+
+  if (isTauriDesktopRuntime()) {
+    return selectTauriConfigSaveTarget(finalFileName)
+  }
+
+  if (canUseBrowserSavePicker()) {
+    return selectBrowserConfigSaveTarget(finalFileName)
+  }
 
   return {
-    fileName: getPathFileName(result.path) || fileName,
-    size: result.byteLength || blob.size,
-    cancelled: false,
-    path: result.path,
+    fileName: finalFileName,
+    save: (config) => {
+      const blob = configToBlob(config)
+      return Promise.resolve(saveConfigBlobWithDownloadLink(blob, finalFileName))
+    },
   }
 }
 
-async function saveConfigBlobWithBrowserPicker(blob: Blob, fileName: string): Promise<WorkspaceConfigExportResult> {
+async function selectTauriConfigSaveTarget(fileName: string): Promise<WorkspaceConfigSaveTarget | null> {
+  const selectedPath = await invoke<string | null>('select_export_save_path', {
+    input: {
+      defaultFileName: fileName,
+      filterName: 'JSON Config',
+      extensions: ['json'],
+    },
+  })
+
+  if (!selectedPath) {
+    return null
+  }
+
+  const finalPath = ensurePathExtension(selectedPath, 'json')
+  return {
+    fileName: getPathFileName(finalPath) || fileName,
+    save: async (config) => {
+      const blob = configToBlob(config)
+      const result = await invoke<{ path: string; byteLength: number }>('save_export_file', {
+        input: {
+          path: finalPath,
+          base64: await blobToBase64(blob),
+        },
+      })
+
+      return {
+        fileName: getPathFileName(result.path) || fileName,
+        size: result.byteLength || blob.size,
+        cancelled: false,
+        path: result.path,
+      }
+    },
+  }
+}
+
+async function selectBrowserConfigSaveTarget(fileName: string): Promise<WorkspaceConfigSaveTarget | null> {
   try {
     const handle = await (window as unknown as Window & BrowserSavePickerWindow).showSaveFilePicker({
       suggestedName: fileName,
@@ -163,26 +191,33 @@ async function saveConfigBlobWithBrowserPicker(blob: Blob, fileName: string): Pr
         },
       ],
     })
-    const writable = await handle.createWritable()
-    await writable.write(blob)
-    await writable.close()
 
     return {
       fileName: handle.name || fileName,
-      size: blob.size,
-      cancelled: false,
+      save: async (config) => {
+        const blob = configToBlob(config)
+        const writable = await handle.createWritable()
+        await writable.write(blob)
+        await writable.close()
+
+        return {
+          fileName: handle.name || fileName,
+          size: blob.size,
+          cancelled: false,
+        }
+      },
     }
   } catch (error) {
     if (isAbortError(error)) {
-      return {
-        fileName,
-        size: blob.size,
-        cancelled: true,
-      }
+      return null
     }
 
     throw error
   }
+}
+
+function configToBlob(config: WorkspaceConfigFile) {
+  return new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' })
 }
 
 function saveConfigBlobWithDownloadLink(blob: Blob, fileName: string): WorkspaceConfigExportResult {
@@ -376,6 +411,44 @@ function decodeBase64(base64Data: string, label: string) {
 
 function normalizeNonNegativeNumber(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+}
+
+function validateConfigTextBoxes(value: unknown): ConfigTextBoxPayload[] | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (!Array.isArray(value)) {
+    throw new Error('配置文件中的文本框结构无效')
+  }
+
+  return value.map((item, index) => validateConfigTextBox(item, index))
+}
+
+function validateConfigTextBox(value: unknown, index: number): ConfigTextBoxPayload {
+  if (!isRecord(value)) {
+    throw new Error(`配置文件中的第 ${index + 1} 个文本框结构无效`)
+  }
+
+  const coordinateSpace = normalizeConfigTextBoxCoordinateSpace(value.coordinateSpace)
+
+  return {
+    ...(coordinateSpace ? { coordinateSpace } : {}),
+    text: typeof value.text === 'string' ? value.text : '',
+    x: normalizeNonNegativeNumber(value.x),
+    y: normalizeNonNegativeNumber(value.y),
+    width: normalizePositiveNumber(value.width, 1),
+    height: normalizePositiveNumber(value.height, 1),
+    style: normalizeTextBoxStyle(isRecord(value.style) ? value.style : undefined),
+  }
+}
+
+function normalizeConfigTextBoxCoordinateSpace(value: unknown): ConfigTextBoxCoordinateSpace | undefined {
+  return value === 'canvas' || value === 'header' || value === 'footer' ? value : undefined
+}
+
+function normalizePositiveNumber(value: unknown, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
