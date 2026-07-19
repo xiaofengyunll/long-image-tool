@@ -214,6 +214,58 @@ describe('configFile utilities', () => {
     ])
   })
 
+  it('imports and validates placed shapes from config files', async () => {
+    const config = await readWorkspaceConfigFile(
+      configFile({
+        ...validConfig(),
+        shapes: [
+          {
+            coordinateSpace: 'header',
+            kind: 'roundedRect',
+            x: 10,
+            y: 20,
+            width: 100,
+            height: 30,
+            rotation: 15,
+            opacity: 0.5,
+            fillColor: '#ffffff',
+            strokeColor: '#111111',
+            strokeWidth: 2,
+            radius: 8,
+            bevel: 0,
+          },
+        ],
+      }),
+    )
+
+    expect(config.shapes).toEqual([
+      {
+        coordinateSpace: 'header',
+        kind: 'roundedRect',
+        x: 10,
+        y: 20,
+        width: 100,
+        height: 30,
+        rotation: 15,
+        opacity: 0.5,
+        fillColor: '#ffffff',
+        strokeColor: '#111111',
+        strokeWidth: 2,
+        radius: 8,
+        bevel: 0,
+      },
+    ])
+  })
+
+  it('rejects malformed shape config payloads with clear messages', async () => {
+    await expect(
+      readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: { kind: 'rect' } })),
+    ).rejects.toThrow('配置文件中的图形结构无效')
+    await expect(
+      readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: [{ kind: 'star' }] })),
+    ).rejects.toThrow('配置文件中的第 1 个图形类型无效')
+  })
+
   it('rejects unsupported versions, incomplete configs, and invalid JSON', async () => {
     await expect(readWorkspaceConfigFile(configFile({ ...validConfig(), version: 2 }))).rejects.toThrow(
       '配置文件版本不受支持',

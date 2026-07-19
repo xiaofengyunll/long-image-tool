@@ -1,6 +1,15 @@
 import { invoke } from '@tauri-apps/api/core'
 import { normalizeTextBoxStyle } from '../types/textBox'
-import type { ConfigImagePayload, ConfigTextBoxCoordinateSpace, ConfigTextBoxPayload, TemplateImage, WorkspaceConfigFile } from '../types/workspace'
+import { isPlacedShapeKind } from '../types/shape'
+import type {
+  ConfigImagePayload,
+  ConfigShapeCoordinateSpace,
+  ConfigShapePayload,
+  ConfigTextBoxCoordinateSpace,
+  ConfigTextBoxPayload,
+  TemplateImage,
+  WorkspaceConfigFile,
+} from '../types/workspace'
 import { normalizeImportedSettings } from './settings'
 
 const BYTES_PER_MIB = 1024 * 1024
@@ -103,6 +112,7 @@ async function validateWorkspaceConfigFile(value: unknown): Promise<WorkspaceCon
     moduleHeaderDecorationImage,
     settings: normalizeImportedSettings(value.settings),
     textBoxes: validateConfigTextBoxes(value.textBoxes),
+    shapes: validateConfigShapes(value.shapes),
   }
 }
 
@@ -443,8 +453,64 @@ function validateConfigTextBox(value: unknown, index: number): ConfigTextBoxPayl
   }
 }
 
+function validateConfigShapes(value: unknown): ConfigShapePayload[] | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (!Array.isArray(value)) {
+    throw new Error('配置文件中的图形结构无效')
+  }
+
+  return value.map((item, index) => validateConfigShape(item, index))
+}
+
+function validateConfigShape(value: unknown, index: number): ConfigShapePayload {
+  if (!isRecord(value)) {
+    throw new Error(`配置文件中的第 ${index + 1} 个图形结构无效`)
+  }
+
+  if (!isPlacedShapeKind(value.kind)) {
+    throw new Error(`配置文件中的第 ${index + 1} 个图形类型无效`)
+  }
+
+  const coordinateSpace = normalizeConfigShapeCoordinateSpace(value.coordinateSpace)
+
+  return {
+    ...(coordinateSpace ? { coordinateSpace } : {}),
+    kind: value.kind,
+    x: normalizeNonNegativeNumber(value.x),
+    y: normalizeNonNegativeNumber(value.y),
+    width: normalizePositiveNumber(value.width, 1),
+    height: normalizePositiveNumber(value.height, 1),
+    rotation: normalizeFiniteNumber(value.rotation, 0),
+    opacity: normalizeNumberInRange(value.opacity, 0, 1, 1),
+    fillColor: normalizeString(value.fillColor, 'rgba(64, 158, 255, 0.18)'),
+    strokeColor: normalizeString(value.strokeColor, '#409eff'),
+    strokeWidth: normalizeNonNegativeNumber(value.strokeWidth),
+    radius: normalizeNonNegativeNumber(value.radius),
+    bevel: normalizeNonNegativeNumber(value.bevel),
+  }
+}
+
 function normalizeConfigTextBoxCoordinateSpace(value: unknown): ConfigTextBoxCoordinateSpace | undefined {
   return value === 'canvas' || value === 'header' || value === 'footer' ? value : undefined
+}
+
+function normalizeConfigShapeCoordinateSpace(value: unknown): ConfigShapeCoordinateSpace | undefined {
+  return value === 'canvas' || value === 'header' || value === 'footer' ? value : undefined
+}
+
+function normalizeFiniteNumber(value: unknown, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function normalizeNumberInRange(value: unknown, min: number, max: number, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback
+}
+
+function normalizeString(value: unknown, fallback: string) {
+  return typeof value === 'string' && value.trim() ? value : fallback
 }
 
 function normalizePositiveNumber(value: unknown, fallback: number) {

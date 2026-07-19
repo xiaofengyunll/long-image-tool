@@ -44,6 +44,7 @@ export const createDefaultSettings = (): WorkspaceSettings => ({
     left: 24,
   },
   headerModuleGap: 0,
+  headerModuleSpacerHeight: 0,
   moduleFooterGap: 0,
   footerPadding: {
     top: 0,
@@ -109,6 +110,7 @@ export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings =>
   backgroundColor: settings.backgroundColor,
   padding: cloneSpacing(settings.padding),
   headerModuleGap: settings.headerModuleGap,
+  headerModuleSpacerHeight: settings.headerModuleSpacerHeight,
   moduleFooterGap: settings.moduleFooterGap,
   footerPadding: cloneSpacing(settings.footerPadding),
   footerBackgroundColor: settings.footerBackgroundColor,
@@ -171,6 +173,7 @@ export function areSettingsEqual(first: WorkspaceSettings, second: WorkspaceSett
     first.backgroundColor === second.backgroundColor &&
     areSpacingsEqual(first.padding, second.padding) &&
     first.headerModuleGap === second.headerModuleGap &&
+    first.headerModuleSpacerHeight === second.headerModuleSpacerHeight &&
     first.moduleFooterGap === second.moduleFooterGap &&
     areSpacingsEqual(first.footerPadding, second.footerPadding) &&
     first.footerBackgroundColor === second.footerBackgroundColor &&
@@ -228,6 +231,7 @@ export function areRenderSettingsEqual(first: WorkspaceSettings, second: Workspa
     first.backgroundColor === second.backgroundColor &&
     areSpacingsEqual(first.padding, second.padding) &&
     first.headerModuleGap === second.headerModuleGap &&
+    first.headerModuleSpacerHeight === second.headerModuleSpacerHeight &&
     first.moduleFooterGap === second.moduleFooterGap &&
     areSpacingsEqual(first.footerPadding, second.footerPadding) &&
     first.footerBackgroundColor === second.footerBackgroundColor &&
@@ -295,6 +299,10 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     backgroundColor: stringOrDefault(importedSettings.backgroundColor, defaults.backgroundColor),
     padding: normalizePagePadding(importedSettings.padding, defaults.padding),
     headerModuleGap: nonNegativeNumberOrDefault(importedSettings.headerModuleGap, defaults.headerModuleGap),
+    headerModuleSpacerHeight: nonNegativeNumberOrDefault(
+      importedSettings.headerModuleSpacerHeight,
+      defaults.headerModuleSpacerHeight,
+    ),
     moduleFooterGap: nonNegativeNumberOrDefault(importedSettings.moduleFooterGap, defaults.moduleFooterGap),
     footerPadding: normalizeSpacing(importedSettings.footerPadding, defaults.footerPadding),
     footerBackgroundColor: optionalString(importedSettings.footerBackgroundColor),

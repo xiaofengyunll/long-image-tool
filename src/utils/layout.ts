@@ -9,9 +9,11 @@ import type {
   ModuleLayout,
   TemplateImage,
   TemplateImageLayout,
+  TemplateExportRegion,
   WorkspaceSettings,
 } from '../types/workspace'
 import type { TextBox } from '../types/textBox'
+import type { PlacedShapeElement } from '../types/shape'
 
 export interface ComputeLongImageLayoutInput {
   settings: WorkspaceSettings
@@ -19,7 +21,8 @@ export interface ComputeLongImageLayoutInput {
   headerImage: TemplateImage | null
   footerImage: TemplateImage | null
   decorationImage: DecorationImage | null
-  textBoxes: TextBox[]
+  textBoxes?: TextBox[]
+  placedShapes?: PlacedShapeElement[]
 }
 
 const MIN_COLUMNS = 1
@@ -49,11 +52,22 @@ export function computeLongImageLayout({
   headerImage,
   footerImage,
   decorationImage,
-  textBoxes,
+  textBoxes = [],
+  placedShapes = [],
 }: ComputeLongImageLayoutInput): LongImageLayout {
   const width = computeCanvasWidth(settings)
   const header = computeTemplateLayout('header', headerImage, width, 0)
   const hasModules = modules.length > 0
+  const spacerHeight = header && hasModules ? normalizeNumber(settings.headerModuleSpacerHeight) : 0
+  const headerModuleSpacer =
+    header && spacerHeight > 0
+      ? {
+          x: 0,
+          y: header.rect.y + header.rect.height,
+          width,
+          height: spacerHeight,
+        }
+      : null
   const headerTransitionRect = computeHeaderBlendRect(
     header,
     settings.headerTransitionEnabled,
@@ -61,6 +75,7 @@ export function computeLongImageLayout({
   )
   const bodyStartY =
     (header?.rect.height ?? 0) +
+    spacerHeight +
     (header && hasModules ? normalizeNumber(settings.headerModuleGap) : 0)
   const bodyLayout = computeBodyLayout(settings, modules, decorationImage, width, bodyStartY)
   const footerAreaY = bodyLayout.nextY + (footerImage && hasModules ? normalizeNumber(settings.moduleFooterGap) : 0)
@@ -89,6 +104,7 @@ export function computeLongImageLayout({
       }
     : null
   const imageCount = modules.reduce((total, moduleItem) => total + moduleItem.images.length, 0)
+  const templateExportRegions = computeTemplateExportRegions(header, headerModuleSpacer, footer, footerAreaRect)
 
   return {
     width,
@@ -107,17 +123,52 @@ export function computeLongImageLayout({
     },
     header,
     headerTransitionRect,
+    headerModuleSpacer,
     footer,
     footerAreaRect,
     footerTransitionRect,
     modules: bodyLayout.modules,
     textBoxes,
+    placedShapes,
+    templateExportRegions,
     stats: {
       moduleCount: modules.length,
       imageCount,
       rowCount: bodyLayout.modules.reduce((total, moduleLayout) => total + moduleLayout.rows.length, 0),
     },
   }
+}
+
+function computeTemplateExportRegions(
+  header: TemplateImageLayout | null,
+  headerModuleSpacer: LayoutRect | null,
+  footer: TemplateImageLayout | null,
+  footerAreaRect: LayoutRect | null,
+): TemplateExportRegion[] {
+  const regions: TemplateExportRegion[] = []
+  if (header) {
+    regions.push({
+      type: 'header',
+      rect: header.rect,
+      coordinateSpace: 'header',
+    })
+  }
+  if (headerModuleSpacer) {
+    regions.push({
+      type: 'headerModuleSpacer',
+      rect: headerModuleSpacer,
+      coordinateSpace: 'header',
+    })
+  }
+  const footerRect = footerAreaRect ?? footer?.rect ?? null
+  if (footerRect) {
+    regions.push({
+      type: 'footer',
+      rect: footerRect,
+      coordinateSpace: 'footer',
+    })
+  }
+  return regions
 }
 
 function computeHeaderBlendRect(

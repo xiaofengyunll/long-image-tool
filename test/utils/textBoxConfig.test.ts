@@ -101,6 +101,36 @@ describe('textBoxConfig coordinate conversion', () => {
     })
   })
 
+  it('exports text boxes inside the header-module spacer in header coordinates', () => {
+    const settings = createDefaultSettings()
+    settings.columns = 1
+    settings.imageWidth = 200
+    settings.padding = { top: 0, right: 0, bottom: 0, left: 0 }
+    settings.modulePadding = { top: 0, right: 0, bottom: 0, left: 0 }
+    settings.headerModuleSpacerHeight = 30
+    const currentLayout = computeLongImageLayout({
+      settings,
+      modules: [{ id: 'm1', order: 1, sourceName: 'm1', title: 'm1', images: [] }],
+      headerImage: template('header.png', 100, 50),
+      footerImage: null,
+      decorationImage: null,
+      textBoxes: [],
+    })
+
+    const payload = textBoxToTemplateConfigPayload(
+      textBox({ x: 20, y: currentLayout.headerModuleSpacer!.y + 4, width: 40, height: 10 }),
+      currentLayout,
+    )
+
+    expect(payload).toMatchObject({
+      coordinateSpace: 'header',
+      x: 10,
+      y: 52,
+      width: 20,
+      height: 5,
+    })
+  })
+
   it('keeps text boxes outside template images in canvas coordinates', () => {
     const payload = textBoxToConfigPayload(textBox({ x: 0, y: 999, width: 40, height: 20 }), layout())
 

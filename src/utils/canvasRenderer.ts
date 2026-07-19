@@ -1,4 +1,5 @@
 import type { TextBox } from '../types/textBox'
+import type { PlacedShapeElement } from '../types/shape'
 import type { ImageLayout, LayoutRect, LongImageLayout, WorkspaceSettings } from '../types/workspace'
 import { quoteCanvasFontFamily, resolveTitleFontById, type TitleFontResolution } from './fontRuntime'
 import { DEFAULT_TITLE_FONT } from './settings'
@@ -147,7 +148,11 @@ export async function renderLongImageToCanvas(
     }
   }
 
-  // Draw text boxes (on top of everything)
+  for (const shape of layout.placedShapes) {
+    drawPlacedShape(context, shape)
+  }
+
+  // Draw text boxes on top of shapes to preserve the existing text editing expectation.
   for (const textBox of layout.textBoxes) {
     if (!textBox.text.trim()) continue
     drawTextBox(context, textBox)
@@ -155,6 +160,85 @@ export async function renderLongImageToCanvas(
 
   options.onProgress?.(100, 'Canvas 预览已更新')
   return { titleFont } satisfies RenderLongImageResult
+}
+
+export function drawPlacedShape(context: CanvasRenderingContext2D, shape: PlacedShapeElement) {
+  const width = Math.max(1, shape.width)
+  const height = Math.max(1, shape.height)
+  const strokeWidth = Math.max(0, shape.strokeWidth)
+
+  context.save()
+  context.globalAlpha = Math.max(0, Math.min(1, shape.opacity))
+  context.translate(shape.x + width / 2, shape.y + height / 2)
+  context.rotate((shape.rotation * Math.PI) / 180)
+  context.translate(-width / 2, -height / 2)
+  context.fillStyle = shape.fillColor
+  context.strokeStyle = shape.strokeColor
+  context.lineWidth = strokeWidth
+  context.lineJoin = 'round'
+  context.lineCap = 'round'
+
+  buildShapePath(context, shape, width, height)
+
+  if (shape.kind !== 'line') {
+    context.fill()
+  }
+  if (strokeWidth > 0) {
+    context.stroke()
+  }
+  context.restore()
+}
+
+function buildShapePath(
+  context: CanvasRenderingContext2D,
+  shape: PlacedShapeElement,
+  width: number,
+  height: number,
+) {
+  context.beginPath()
+  switch (shape.kind) {
+    case 'roundedRect':
+      roundedRect(context, { x: 0, y: 0, width, height }, shape.radius)
+      break
+    case 'ellipse':
+      context.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, Math.PI * 2)
+      break
+    case 'triangle':
+      context.moveTo(width / 2, 0)
+      context.lineTo(width, height)
+      context.lineTo(0, height)
+      context.closePath()
+      break
+    case 'line':
+      context.moveTo(0, height / 2)
+      context.lineTo(width, height / 2)
+      break
+    case 'beveledRect':
+      beveledRect(context, { x: 0, y: 0, width, height }, shape.bevel)
+      break
+    case 'rect':
+    default:
+      context.rect(0, 0, width, height)
+      break
+  }
+}
+
+function beveledRect(context: CanvasRenderingContext2D, rect: LayoutRect, bevel: number) {
+  const distance = Math.max(0, Math.min(bevel, rect.width / 2, rect.height / 2))
+  if (distance <= 0) {
+    context.rect(rect.x, rect.y, rect.width, rect.height)
+    return
+  }
+
+  context.moveTo(rect.x + distance, rect.y)
+  context.lineTo(rect.x + rect.width - distance, rect.y)
+  context.lineTo(rect.x + rect.width, rect.y + distance)
+  context.lineTo(rect.x + rect.width, rect.y + rect.height - distance)
+  context.lineTo(rect.x + rect.width - distance, rect.y + rect.height)
+  context.lineTo(rect.x + distance, rect.y + rect.height)
+  context.lineTo(rect.x, rect.y + rect.height - distance)
+  context.lineTo(rect.x, rect.y + distance)
+  context.closePath()
 }
 
 export function clearCanvasImageCache() {

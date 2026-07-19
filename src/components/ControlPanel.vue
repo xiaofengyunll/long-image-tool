@@ -28,6 +28,9 @@ const {
   canUseEyeDropper,
   canUsePsbImport,
   deleteEditingTextBox,
+  deleteEditingShape,
+  editingShape,
+  editingShapeId,
   editingTextBox,
   editingTextBoxId,
   editorText,
@@ -52,6 +55,7 @@ const {
   rowCropRuleCount,
   selectedTitleFontId,
   settings,
+  shapeKindOptions,
   store,
   targetFileSizeHelp,
   textBoxFontOptions,
@@ -76,7 +80,7 @@ function setEditorText(value: string) {
     </section>
 
     <el-scrollbar class="panel-scroll" height="100%">
-      <template v-if="!editingTextBoxId">
+      <template v-if="!editingTextBoxId && !editingShapeId">
       <section class="section-block">
         <div class="section-title">
           <el-icon><UploadFilled /></el-icon>
@@ -253,6 +257,9 @@ function setEditorText(value: string) {
           <div class="form-grid">
             <el-form-item label="头图与模块间距">
               <el-input-number v-model="settings.headerModuleGap" :min="0" :max="200" :step="1" controls-position="right" />
+            </el-form-item>
+            <el-form-item label="头图后空白区域">
+              <el-input-number v-model="settings.headerModuleSpacerHeight" :min="0" :max="1200" :step="1" controls-position="right" />
             </el-form-item>
             <el-form-item label="模块与尾图间距">
               <el-input-number v-model="settings.moduleFooterGap" :min="0" :max="200" :step="1" controls-position="right" />
@@ -736,7 +743,100 @@ function setEditorText(value: string) {
         </div>
       </section>
 
-      <section v-if="!editingTextBoxId" class="section-block">
+      <section v-if="editingShapeId && editingShape" class="section-block">
+        <div class="section-title">
+          <el-icon><Box /></el-icon>
+          <h2>图形设置</h2>
+        </div>
+        <div class="text-box-editor is-editing">
+          <el-form label-position="top">
+            <el-form-item label="图形类型">
+              <el-select
+                :model-value="editingShape!.kind"
+                @update:model-value="(val: any) => store.updateShape(editingShape!.id, { kind: val })"
+              >
+                <el-option
+                  v-for="option in shapeKindOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+            </el-form-item>
+            <div class="form-grid">
+              <el-form-item label="填充色">
+                <el-color-picker
+                  :model-value="editingShape!.fillColor"
+                  show-alpha
+                  @update:model-value="(val: string | null) => store.updateShape(editingShape!.id, { fillColor: val || 'rgba(64, 158, 255, 0.18)' })"
+                />
+              </el-form-item>
+              <el-form-item label="描边色">
+                <el-color-picker
+                  :model-value="editingShape!.strokeColor"
+                  show-alpha
+                  @update:model-value="(val: string | null) => store.updateShape(editingShape!.id, { strokeColor: val || '#409eff' })"
+                />
+              </el-form-item>
+            </div>
+            <el-form-item label="描边宽度">
+              <el-input-number
+                :model-value="editingShape!.strokeWidth"
+                :min="0"
+                :max="80"
+                :step="1"
+                controls-position="right"
+                @update:model-value="(val: number | undefined) => store.updateShape(editingShape!.id, { strokeWidth: Number(val) })"
+              />
+            </el-form-item>
+            <el-form-item label="透明度">
+              <el-slider
+                :model-value="editingShape!.opacity"
+                :min="0"
+                :max="1"
+                :step="0.05"
+                show-input
+                @update:model-value="(val: number | number[]) => store.updateShape(editingShape!.id, { opacity: Number(val) })"
+              />
+            </el-form-item>
+            <el-form-item v-if="editingShape!.kind === 'roundedRect'" label="圆角">
+              <el-input-number
+                :model-value="editingShape!.radius"
+                :min="0"
+                :max="400"
+                :step="1"
+                controls-position="right"
+                @update:model-value="(val: number | undefined) => store.updateShape(editingShape!.id, { radius: Number(val) })"
+              />
+            </el-form-item>
+            <el-form-item v-if="editingShape!.kind === 'beveledRect'" label="斜切距离">
+              <el-input-number
+                :model-value="editingShape!.bevel"
+                :min="0"
+                :max="400"
+                :step="1"
+                controls-position="right"
+                @update:model-value="(val: number | undefined) => store.updateShape(editingShape!.id, { bevel: Number(val) })"
+              />
+            </el-form-item>
+            <el-form-item label="旋转">
+              <el-slider
+                :model-value="editingShape!.rotation"
+                :min="-180"
+                :max="180"
+                :step="1"
+                show-input
+                @update:model-value="(val: number | number[]) => store.updateShape(editingShape!.id, { rotation: Number(val) })"
+              />
+            </el-form-item>
+            <el-button type="danger" plain :icon="Delete" @click="deleteEditingShape">
+              删除图形
+            </el-button>
+          </el-form>
+        </div>
+      </section>
+
+      <section v-if="!editingTextBoxId && !editingShapeId" class="section-block">
         <div class="section-title">
           <el-icon><Download /></el-icon>
           <h2>导出</h2>

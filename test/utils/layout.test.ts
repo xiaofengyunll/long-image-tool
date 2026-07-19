@@ -162,6 +162,37 @@ describe('computeLongImageLayout', () => {
     expect(tallHeaderLayout.modules[0].rect.y).toBe(1007)
   })
 
+  it('inserts a reusable header-to-module spacer only when header, modules, and positive height exist', () => {
+    const settings = layoutSettings()
+    settings.headerModuleSpacerHeight = 40
+
+    const layout = computeLongImageLayout({
+      settings,
+      headerImage: template('header.png', 244, 61),
+      footerImage: null,
+      decorationImage: null,
+      modules: [moduleItem('模块A', [])],
+    })
+
+    expect(layout.headerModuleSpacer).toEqual({ x: 0, y: 61, width: 244, height: 40 })
+    expect(layout.modules[0].rect.y).toBe(61 + 40 + 7)
+    expect(layout.templateExportRegions).toEqual([
+      { type: 'header', coordinateSpace: 'header', rect: layout.header!.rect },
+      { type: 'headerModuleSpacer', coordinateSpace: 'header', rect: layout.headerModuleSpacer },
+    ])
+
+    settings.headerModuleSpacerHeight = 0
+    const legacy = computeLongImageLayout({
+      settings,
+      headerImage: template('header.png', 244, 61),
+      footerImage: null,
+      decorationImage: null,
+      modules: [moduleItem('模块A', [])],
+    })
+    expect(legacy.headerModuleSpacer).toBeNull()
+    expect(legacy.modules[0].rect.y).toBe(68)
+  })
+
   it('does not reserve transition space without the matching template and preserves legacy layout when disabled', () => {
     const settings = layoutSettings()
     const input = {

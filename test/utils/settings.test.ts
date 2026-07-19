@@ -158,6 +158,7 @@ describe('settings normalization', () => {
       targetFileSizeMb: 20,
       headerTransitionEnabled: true,
       headerTransitionHeight: 20,
+      headerModuleSpacerHeight: 0,
       footerTransitionEnabled: false,
       footerTransitionHeight: 20,
       footerBackgroundColor: null,
@@ -181,6 +182,17 @@ describe('settings normalization', () => {
     cloned.headerTransitionEnabled = false
     expect(areSettingsEqual(defaults, cloned)).toBe(false)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(false)
+
+    cloned.headerTransitionEnabled = defaults.headerTransitionEnabled
+    cloned.headerModuleSpacerHeight = 24
+    expect(areSettingsEqual(defaults, cloned)).toBe(false)
+    expect(areRenderSettingsEqual(defaults, cloned)).toBe(false)
+  })
+
+  it('normalizes header module spacer height as a non-negative optional field', () => {
+    expect(normalizeImportedSettings({ headerModuleSpacerHeight: 48 }).headerModuleSpacerHeight).toBe(48)
+    expect(normalizeImportedSettings({ headerModuleSpacerHeight: -1 }).headerModuleSpacerHeight).toBe(0)
+    expect(normalizeImportedSettings({ headerModuleSpacerHeight: Number.POSITIVE_INFINITY }).headerModuleSpacerHeight).toBe(0)
   })
 
   it('normalizes out-of-range footerImageScale to default', () => {

@@ -222,7 +222,7 @@ describe('App export settings section', () => {
 
     const pngButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('导出 PNG'))
+      .find((button) => button.text().includes('导出 JPG'))
     await pngButton!.trigger('click')
     await flushPromises()
 
@@ -254,7 +254,7 @@ describe('App export settings section', () => {
 
     const exportButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('导出 PNG'))
+      .find((button) => button.text().includes('导出 JPG'))
     await exportButton!.trigger('click')
     await flushPromises()
 
@@ -302,7 +302,7 @@ describe('App export settings section', () => {
 
     const exportButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('导出 PNG'))
+      .find((button) => button.text().includes('导出 JPG'))
     await exportButton!.trigger('click')
     await nextTick()
 

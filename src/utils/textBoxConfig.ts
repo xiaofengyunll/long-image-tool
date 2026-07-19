@@ -1,50 +1,42 @@
 import type { TextBox } from '../types/textBox'
-import type { ConfigTextBoxPayload, LongImageLayout, LayoutRect, TemplateImageLayout } from '../types/workspace'
+import type { ConfigTextBoxPayload, LongImageLayout, LayoutRect, TemplateExportRegion } from '../types/workspace'
 
 const CONTAINMENT_EPSILON = 0.001
 
 export function textBoxToConfigPayload(textBox: TextBox, layout: LongImageLayout): ConfigTextBoxPayload {
-  const headerLayout = getContainingHeaderLayout(textBox, layout)
-  if (headerLayout && headerLayout.scale > 0) {
-    return textBoxToTemplatePayload(textBox, headerLayout)
-  }
-
-  if (layout.footerAreaRect && containsTextBox(layout.footerAreaRect, textBox)) {
-    return textBoxToFooterAreaPayload(textBox, layout.footerAreaRect)
-  }
-
-  if (!layout.footerAreaRect && layout.footer && containsTextBox(layout.footer.rect, textBox)) {
-    return textBoxToFooterAreaPayload(textBox, layout.footer.rect)
+  const templatePayload = textBoxToTemplateConfigPayload(textBox, layout)
+  if (templatePayload) {
+    return templatePayload
   }
 
   return toCanvasPayload(textBox)
 }
 
 export function textBoxToTemplateConfigPayload(textBox: TextBox, layout: LongImageLayout): ConfigTextBoxPayload | null {
-  const headerLayout = getContainingHeaderLayout(textBox, layout)
-  if (headerLayout && headerLayout.scale > 0) {
-    return textBoxToTemplatePayload(textBox, headerLayout)
+  const region = getContainingTemplateExportRegion(textBox, layout)
+  if (!region) {
+    return null
   }
 
-  if (layout.footerAreaRect && containsTextBox(layout.footerAreaRect, textBox)) {
-    return textBoxToFooterAreaPayload(textBox, layout.footerAreaRect)
+  if (region.coordinateSpace === 'header' && layout.header && layout.header.scale > 0) {
+    return textBoxToHeaderPayload(textBox, layout.header.rect, layout.header.scale)
   }
 
-  if (!layout.footerAreaRect && layout.footer && containsTextBox(layout.footer.rect, textBox)) {
-    return textBoxToFooterAreaPayload(textBox, layout.footer.rect)
+  if (region.coordinateSpace === 'footer') {
+    return textBoxToFooterAreaPayload(textBox, region.rect)
   }
 
   return null
 }
 
-function textBoxToTemplatePayload(textBox: TextBox, templateLayout: TemplateImageLayout): ConfigTextBoxPayload {
+function textBoxToHeaderPayload(textBox: TextBox, headerRect: LayoutRect, scale: number): ConfigTextBoxPayload {
   return {
-    coordinateSpace: templateLayout.type,
+    coordinateSpace: 'header',
     text: textBox.text,
-    x: (textBox.x - templateLayout.rect.x) / templateLayout.scale,
-    y: (textBox.y - templateLayout.rect.y) / templateLayout.scale,
-    width: textBox.width / templateLayout.scale,
-    height: textBox.height / templateLayout.scale,
+    x: (textBox.x - headerRect.x) / scale,
+    y: (textBox.y - headerRect.y) / scale,
+    width: textBox.width / scale,
+    height: textBox.height / scale,
     style: textBox.style,
   }
 }
@@ -125,12 +117,8 @@ function toCanvasPayload(textBox: TextBox): ConfigTextBoxPayload {
   }
 }
 
-function getContainingHeaderLayout(textBox: TextBox, layout: LongImageLayout): TemplateImageLayout | null {
-  if (layout.header && containsTextBox(layout.header.rect, textBox)) {
-    return layout.header
-  }
-
-  return null
+function getContainingTemplateExportRegion(textBox: TextBox, layout: LongImageLayout): TemplateExportRegion | null {
+  return layout.templateExportRegions.find((region) => containsTextBox(region.rect, textBox)) ?? null
 }
 
 function containsTextBox(container: LayoutRect, textBox: TextBox) {

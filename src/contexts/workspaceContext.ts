@@ -3,7 +3,7 @@ import { storeToRefs } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspaceStore } from '../stores/workspace'
 import { selectExportBlobSaveTarget } from '../utils/canvasExport'
-import { hitTestTextBox, isContentEmpty, screenToCanvas } from '../utils/canvasInteraction'
+import { hitTestShape, hitTestTextBox, isContentEmpty, screenToCanvas } from '../utils/canvasInteraction'
 import { measureTextBoxContentHeight, renderLongImageToCanvas } from '../utils/canvasRenderer'
 import {
   optimizeCanvasExport,
@@ -35,6 +35,7 @@ import {
 } from '../types/psb'
 import { BUILT_IN_TITLE_FONTS, type ImportSlot, type LocalTitleFontRecord, type LongImageLayout, type RowCropRatioRule } from '../types/workspace'
 import { createDefaultTextBoxStyle } from '../types/textBox'
+import type { PlacedShapeElement, PlacedShapeKind } from '../types/shape'
 
 interface PsbLayerTreeNode extends PsbLayerNode {
   label: string
@@ -68,6 +69,7 @@ interface EyeDropperConstructor {
 }
 
 type TextBoxResizeHandle = 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw'
+type ShapeResizeHandle = TextBoxResizeHandle
 
 interface TextBoxPointerOperation {
   kind: 'move' | 'resize'
@@ -79,6 +81,20 @@ interface TextBoxPointerOperation {
   initialY: number
   initialWidth: number
   initialHeight: number
+  hasUndoSnapshot?: boolean
+}
+
+interface ShapePointerOperation {
+  kind: 'move' | 'resize' | 'rotate'
+  handle?: ShapeResizeHandle
+  shapeId: string
+  startClientX: number
+  startClientY: number
+  initialX: number
+  initialY: number
+  initialWidth: number
+  initialHeight: number
+  initialRotation: number
   hasUndoSnapshot?: boolean
 }
 
@@ -169,6 +185,7 @@ export function createWorkspaceContext() {
     moduleDecorationImage,
     progress,
     psbImport,
+    placedShapes,
     renderRevision,
     settings,
     textBoxes,
@@ -226,12 +243,16 @@ export function createWorkspaceContext() {
   })
   const previewCanvas = ref<HTMLCanvasElement | null>(null)
   const textToolActive = ref(false)
+  const shapeToolActive = ref(false)
+  const selectedShapeKind = ref<PlacedShapeKind>('rect')
   const editingTextBoxId = ref<string | null>(null)
+  const editingShapeId = ref<string | null>(null)
   const editorText = ref('')
   const editorTextareaRef = ref<HTMLTextAreaElement | null>(null)
   const editorOriginalText = ref('')
   const removeEditingTextBoxOnCancel = ref(false)
   const textBoxPointerOperation = ref<TextBoxPointerOperation | null>(null)
+  const shapePointerOperation = ref<ShapePointerOperation | null>(null)
   const isExporting = ref(false)
   const exportProgressDetail = ref<ExportOptimizationProgress | null>(null)
   const isConfigExporting = ref(false)
@@ -351,6 +372,10 @@ export function createWorkspaceContext() {
     if (!editingTextBoxId.value) return null
     return textBoxes.value.find((tb) => tb.id === editingTextBoxId.value) ?? null
   })
+  const editingShape = computed(() => {
+    if (!editingShapeId.value) return null
+    return placedShapes.value.find((shape) => shape.id === editingShapeId.value) ?? null
+  })
 
   const editorOverlayStyle = computed(() => {
     const tb = editingTextBox.value
@@ -375,6 +400,15 @@ export function createWorkspaceContext() {
   const DEFAULT_TEXT_BOX_STYLE = createDefaultTextBoxStyle()
   const DEFAULT_TEXT_BOX_HEIGHT = Math.round(DEFAULT_TEXT_BOX_STYLE.fontSize * DEFAULT_TEXT_BOX_STYLE.lineHeight)
   const MIN_TEXT_BOX_WIDTH = 10
+  const MIN_SHAPE_SIZE = 8
+  const shapeKindOptions: Array<{ label: string; value: PlacedShapeKind }> = [
+    { label: '矩形', value: 'rect' },
+    { label: '圆角矩形', value: 'roundedRect' },
+    { label: '椭圆', value: 'ellipse' },
+    { label: '三角形', value: 'triangle' },
+    { label: '线条', value: 'line' },
+    { label: '斜切矩形', value: 'beveledRect' },
+  ]
 
   function isPointerInsideCanvas(event: MouseEvent, canvasRect: DOMRect) {
     return (
@@ -435,7 +469,7 @@ export function createWorkspaceContext() {
   }
 
   function handleCanvasMouseDown(event: MouseEvent) {
-    if (editingTextBoxId.value) return
+    if (editingTextBoxId.value || editingShapeId.value) return
     if (event.button !== 0) return
 
     const canvas = previewCanvas.value
@@ -451,7 +485,35 @@ export function createWorkspaceContext() {
       event.preventDefault()
       event.stopPropagation()
       textToolActive.value = false
+      shapeToolActive.value = false
       enterEditMode(hit.id)
+      return
+    }
+
+    const shapeHit = hitTestShape(canvasPos.x, canvasPos.y, placedShapes.value)
+    if (shapeHit) {
+      event.preventDefault()
+      event.stopPropagation()
+      textToolActive.value = false
+      shapeToolActive.value = false
+      enterShapeEditMode(shapeHit.id)
+      return
+    }
+
+    if (shapeToolActive.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      const x = Math.min(canvasPos.x, Math.max(0, estimatedCanvasWidth.value - 120))
+      const y = Math.min(canvasPos.y, Math.max(0, estimatedCanvasHeight.value - 80))
+      const originalShapeCount = placedShapes.value.length
+      store.addShape(selectedShapeKind.value, x, y)
+      shapeToolActive.value = false
+      if (placedShapes.value.length > originalShapeCount) {
+        const shape = placedShapes.value.at(-1)
+        if (shape) {
+          enterShapeEditMode(shape.id)
+        }
+      }
       return
     }
 
@@ -474,6 +536,19 @@ export function createWorkspaceContext() {
       enterEditMode(newBox.id, { removeOnCancel: true })
     }
   }
+
+  const shapeOverlayStyle = computed(() => {
+    const shape = editingShape.value
+    if (!shape) return { display: 'none' }
+    const scale = previewScale.value
+    return {
+      left: `${shape.x * scale}px`,
+      top: `${shape.y * scale}px`,
+      width: `${Math.max(shape.width, MIN_SHAPE_SIZE) * scale}px`,
+      height: `${Math.max(shape.height, MIN_SHAPE_SIZE) * scale}px`,
+      transform: `rotate(${shape.rotation}deg)`,
+    }
+  })
 
   function handleTextBoxMovePointerDown(event: PointerEvent) {
     const tb = editingTextBox.value
@@ -569,6 +644,142 @@ export function createWorkspaceContext() {
     document.removeEventListener('pointercancel', handleTextBoxPointerUp)
   }
 
+  function handleShapeMovePointerDown(event: PointerEvent) {
+    const shape = editingShape.value
+    if (!shape) return
+
+    startShapePointerOperation(event, {
+      kind: 'move',
+      shapeId: shape.id,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      initialX: shape.x,
+      initialY: shape.y,
+      initialWidth: shape.width,
+      initialHeight: shape.height,
+      initialRotation: shape.rotation,
+    })
+  }
+
+  function handleShapeResizePointerDown(handle: ShapeResizeHandle, event: PointerEvent) {
+    const shape = editingShape.value
+    if (!shape) return
+
+    startShapePointerOperation(event, {
+      kind: 'resize',
+      handle,
+      shapeId: shape.id,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      initialX: shape.x,
+      initialY: shape.y,
+      initialWidth: shape.width,
+      initialHeight: shape.height,
+      initialRotation: shape.rotation,
+    })
+  }
+
+  function handleShapeRotatePointerDown(event: PointerEvent) {
+    const shape = editingShape.value
+    if (!shape) return
+
+    startShapePointerOperation(event, {
+      kind: 'rotate',
+      shapeId: shape.id,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      initialX: shape.x,
+      initialY: shape.y,
+      initialWidth: shape.width,
+      initialHeight: shape.height,
+      initialRotation: shape.rotation,
+    })
+  }
+
+  function startShapePointerOperation(event: PointerEvent, operation: ShapePointerOperation) {
+    event.preventDefault()
+    event.stopPropagation()
+    shapePointerOperation.value = operation
+    document.addEventListener('pointermove', handleShapePointerMove)
+    document.addEventListener('pointerup', handleShapePointerUp)
+    document.addEventListener('pointercancel', handleShapePointerUp)
+  }
+
+  function handleShapePointerMove(event: PointerEvent) {
+    const operation = shapePointerOperation.value
+    if (!operation) return
+
+    event.preventDefault()
+    if (!operation.hasUndoSnapshot) {
+      store.pushUndoSnapshot()
+      operation.hasUndoSnapshot = true
+    }
+
+    const deltaX = (event.clientX - operation.startClientX) / previewScale.value
+    const deltaY = (event.clientY - operation.startClientY) / previewScale.value
+
+    if (operation.kind === 'move') {
+      const maxX = Math.max(0, estimatedCanvasWidth.value - operation.initialWidth)
+      const maxY = Math.max(0, estimatedCanvasHeight.value - operation.initialHeight)
+      store.updateShape(operation.shapeId, {
+        x: Math.max(0, Math.min(maxX, operation.initialX + deltaX)),
+        y: Math.max(0, Math.min(maxY, operation.initialY + deltaY)),
+      }, { recordUndo: false })
+      return
+    }
+
+    if (operation.kind === 'rotate') {
+      const canvas = previewCanvas.value
+      if (!canvas) return
+      const canvasRect = canvas.getBoundingClientRect()
+      const centerX = (operation.initialX + operation.initialWidth / 2) * previewScale.value + canvasRect.left
+      const centerY = (operation.initialY + operation.initialHeight / 2) * previewScale.value + canvasRect.top
+      const angle = Math.atan2(event.clientY - centerY, event.clientX - centerX) * 180 / Math.PI + 90
+      store.updateShape(operation.shapeId, { rotation: Math.round(angle) }, { recordUndo: false })
+      return
+    }
+
+    const handle = operation.handle
+    if (!handle) return
+
+    const originalLeft = operation.initialX
+    const originalTop = operation.initialY
+    const originalRight = operation.initialX + operation.initialWidth
+    const originalBottom = operation.initialY + operation.initialHeight
+    let left = originalLeft
+    let top = originalTop
+    let right = originalRight
+    let bottom = originalBottom
+
+    if (handle.includes('w')) {
+      left = Math.max(0, Math.min(originalLeft + deltaX, originalRight - MIN_SHAPE_SIZE))
+    }
+    if (handle.includes('e')) {
+      right = Math.max(originalLeft + MIN_SHAPE_SIZE, Math.min(estimatedCanvasWidth.value, originalRight + deltaX))
+    }
+    if (handle.includes('n')) {
+      top = Math.max(0, Math.min(originalTop + deltaY, originalBottom - MIN_SHAPE_SIZE))
+    }
+    if (handle.includes('s')) {
+      bottom = Math.max(originalTop + MIN_SHAPE_SIZE, Math.min(estimatedCanvasHeight.value, originalBottom + deltaY))
+    }
+
+    store.updateShape(operation.shapeId, {
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+    }, { recordUndo: false })
+  }
+
+  function handleShapePointerUp() {
+    if (!shapePointerOperation.value) return
+    shapePointerOperation.value = null
+    document.removeEventListener('pointermove', handleShapePointerMove)
+    document.removeEventListener('pointerup', handleShapePointerUp)
+    document.removeEventListener('pointercancel', handleShapePointerUp)
+  }
+
   function measureEditingTextareaContentHeight() {
     const textarea = editorTextareaRef.value
     const tb = editingTextBox.value
@@ -655,9 +866,21 @@ export function createWorkspaceContext() {
     const tb = textBoxes.value.find((t) => t.id === textBoxId)
     if (!tb) return
     editingTextBoxId.value = textBoxId
+    editingShapeId.value = null
     editorText.value = tb.text
     editorOriginalText.value = tb.text
     removeEditingTextBoxOnCancel.value = Boolean(options.removeOnCancel)
+  }
+
+  function enterShapeEditMode(shapeId: string) {
+    const shape = placedShapes.value.find((item) => item.id === shapeId)
+    if (!shape) return
+    if (editingTextBoxId.value && !commitEditorText()) {
+      exitEditMode()
+    } else {
+      exitEditMode()
+    }
+    editingShapeId.value = shapeId
   }
 
   function exitEditMode() {
@@ -665,6 +888,10 @@ export function createWorkspaceContext() {
     editorText.value = ''
     editorOriginalText.value = ''
     removeEditingTextBoxOnCancel.value = false
+  }
+
+  function exitShapeEditMode() {
+    editingShapeId.value = null
   }
 
   function commitEditorText() {
@@ -705,6 +932,10 @@ export function createWorkspaceContext() {
     }
 
     exitEditMode()
+  }
+
+  function deselectEditingShape() {
+    editingShapeId.value = null
   }
 
   /**
@@ -1236,6 +1467,18 @@ export function createWorkspaceContext() {
 
     closePsbLayerContextMenu()
 
+    if (shapePointerOperation.value) {
+      return
+    }
+
+    if (editingShapeId.value) {
+      if (isTextBoxConfigInteractionTarget(target)) {
+        return
+      }
+      deselectEditingShape()
+      return
+    }
+
     if (!editingTextBoxId.value || textBoxPointerOperation.value) {
       return
     }
@@ -1250,6 +1493,12 @@ export function createWorkspaceContext() {
   }
 
   function handleDocumentKeydown(event: KeyboardEvent) {
+    if (event.key === 'Delete' && editingShapeId.value && !shapePointerOperation.value) {
+      event.preventDefault()
+      deleteEditingShape()
+      return
+    }
+
     if (event.key === 'Delete' && editingTextBoxId.value && !textBoxPointerOperation.value) {
       event.preventDefault()
       deleteEditingTextBox()
@@ -1259,6 +1508,10 @@ export function createWorkspaceContext() {
     if (event.key === 'Escape') {
       if (editingTextBoxId.value) {
         handleEditorCancel()
+        return
+      }
+      if (editingShapeId.value) {
+        exitShapeEditMode()
         return
       }
       closePsbLayerContextMenu()
@@ -1297,7 +1550,7 @@ export function createWorkspaceContext() {
   }
 
   function handlePreviewWheel(event: Event) {
-    if (editingTextBoxId.value) return
+    if (editingTextBoxId.value || editingShapeId.value) return
     const wheelEvent = event as WheelEvent
     if (!wheelEvent.ctrlKey) return
     event.preventDefault()
@@ -1317,8 +1570,11 @@ export function createWorkspaceContext() {
     activeRenderController = null
     cancelExport()
     handleTextBoxPointerUp()
+    handleShapePointerUp()
     exitEditMode()
+    exitShapeEditMode()
     textToolActive.value = false
+    shapeToolActive.value = false
     rowCropPanelOpen.value = false
     isPsbTemplateDialogOpen.value = false
     isPsbTemplateGenerating.value = false
@@ -1339,6 +1595,34 @@ export function createWorkspaceContext() {
       ...layout,
       textBoxes: layout.textBoxes.filter((textBox) => textBox.id !== textBoxId),
     }
+  }
+
+  function selectShapeTool(command: string | number | object) {
+    const kind = String(command) as PlacedShapeKind
+    if (!shapeKindOptions.some((option) => option.value === kind)) {
+      return
+    }
+    selectedShapeKind.value = kind
+    shapeToolActive.value = true
+    textToolActive.value = false
+    exitEditMode()
+    exitShapeEditMode()
+  }
+
+  function toggleTextTool() {
+    textToolActive.value = !textToolActive.value
+    if (textToolActive.value) {
+      shapeToolActive.value = false
+      exitShapeEditMode()
+    }
+  }
+
+  function deleteEditingShape() {
+    const shapeId = editingShapeId.value
+    if (!shapeId) return
+
+    store.removeShape(shapeId)
+    exitShapeEditMode()
   }
 
   function scheduleRenderPreview() {
@@ -1554,6 +1838,7 @@ export function createWorkspaceContext() {
           ...textBox,
           style: { ...textBox.style },
         })),
+        placedShapes: placedShapes.value.map((shape) => ({ ...shape })),
       }
       const exportSettings = normalizeImportedSettings(appliedSettings.value)
       const saveTarget = await selectExportBlobSaveTarget({
@@ -1681,9 +1966,12 @@ export function createWorkspaceContext() {
     copyPsbLayerNameFromMenu,
     deleteCustomTitleFont,
     deleteEditingTextBox,
+    deleteEditingShape,
     editingFontId,
     editingTextBox,
     editingTextBoxId,
+    editingShape,
+    editingShapeId,
     editorOverlayStyle,
     editorText,
     editorTextareaRef,
@@ -1714,6 +2002,9 @@ export function createWorkspaceContext() {
     handleTextBoxConfigPointerDown,
     handleTextBoxMovePointerDown,
     handleTextBoxResizePointerDown,
+    handleShapeMovePointerDown,
+    handleShapeResizePointerDown,
+    handleShapeRotatePointerDown,
     handleUndo,
     hasRenderablePreview,
     imageCount,
@@ -1754,6 +2045,7 @@ export function createWorkspaceContext() {
     psbTopLayerCount,
     removeRowCropRatioRule,
     resetWorkspace,
+    selectShapeTool,
     rowCropPanelOpen,
     rowCropRuleCount,
     selectAddFontFile,
@@ -1761,11 +2053,15 @@ export function createWorkspaceContext() {
     selectWebAddFontFile,
     selectedTitleFontId,
     settings,
+    shapeKindOptions,
+    shapeOverlayStyle,
+    shapeToolActive,
     startAddFont,
     startEditFont,
     targetFileSizeHelp,
     textBoxFontOptions,
     textToolActive,
+    toggleTextTool,
     titleFontOptions,
     unavailableLocalTitleFontCount,
     useDesktopImportPicker,

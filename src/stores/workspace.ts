@@ -30,10 +30,13 @@ import { clearCanvasImageCache } from '../utils/canvasRenderer'
 import { createUndoStack } from '../utils/undoStack'
 import { resolveAvailableTitleFontReference } from '../utils/fontRuntime'
 import { computeLongImageLayout } from '../utils/layout'
+import { configPayloadToShape, shapeToTemplateConfigPayload } from '../utils/shapeConfig'
 import { configPayloadToTextBox, textBoxToTemplateConfigPayload } from '../utils/textBoxConfig'
+import { createDefaultShape, generateShapeId, normalizePlacedShape, type PlacedShapeElement, type PlacedShapeKind } from '../types/shape'
 import { createDefaultTextBoxStyle, generateTextBoxId, normalizeTextBoxStyle } from '../types/textBox'
 import type {
   AssetImportStats,
+  ConfigShapePayload,
   ConfigTextBoxPayload,
   DecorationImage,
   ImportedFileSummary,
@@ -70,9 +73,15 @@ interface UpdateTextBoxOptions {
   recordUndo?: boolean
 }
 
+interface UpdateShapeOptions {
+  refreshPreview?: boolean
+  recordUndo?: boolean
+}
+
 interface SerializeUndoStateOverrides {
   settings?: WorkspaceSettings
   textBoxes?: TextBox[]
+  placedShapes?: PlacedShapeElement[]
 }
 
 interface ImportNormalizedAssetsOptions {
@@ -119,6 +128,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const imageCount = ref(0)
   const renderRevision = ref(0)
   const textBoxes = ref<TextBox[]>([])
+  const placedShapes = ref<PlacedShapeElement[]>([])
   const psbImport = reactive<PsbImportState>({
     sourcePath: '',
     result: null,
@@ -137,6 +147,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       footerImage: footerImage.value,
       decorationImage: appliedModuleDecorationImage.value,
       textBoxes: textBoxes.value,
+      placedShapes: placedShapes.value,
     }),
   )
   const estimatedCanvasWidth = computed(() => Math.round(longImageLayout.value.width))
@@ -328,6 +339,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         id: generateTextBoxId(),
         style: normalizeTextBoxStyle(tb.style),
       }))
+      placedShapes.value = (config.shapes ?? []).map((shape: ConfigShapePayload) =>
+        normalizePlacedShape({
+          ...configPayloadToShape(shape, layoutForTextBoxImport),
+          id: generateShapeId(),
+        }),
+      )
 
       clearCanvasImageCache()
       bumpRenderRevision()
@@ -421,6 +438,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       settings: exportedSettings,
       textBoxes: textBoxes.value.flatMap((textBox) => {
         const payload = textBoxToTemplateConfigPayload(textBox, longImageLayout.value)
+        return payload ? [payload] : []
+      }),
+      shapes: placedShapes.value.flatMap((shape) => {
+        const payload = shapeToTemplateConfigPayload(shape, longImageLayout.value)
         return payload ? [payload] : []
       }),
     }
@@ -583,6 +604,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     assetStats.value = null
     errors.value = []
     textBoxes.value = []
+    placedShapes.value = []
     psbImport.sourcePath = ''
     psbImport.result = null
     psbImport.warnings = []
@@ -831,6 +853,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     bumpRenderRevision()
   }
 
+  function addShape(kind: PlacedShapeKind, x: number, y: number) {
+    pushUndoSnapshot()
+    placedShapes.value = [
+      ...placedShapes.value,
+      createDefaultShape(kind, x, y),
+    ]
+    bumpRenderRevision()
+  }
+
   function updateTextBox(id: string, patch: Partial<TextBox>, options: UpdateTextBoxOptions = {}) {
     const previousTextBoxes = textBoxes.value
     let hasChanged = false
@@ -875,8 +906,52 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     bumpRenderRevision()
   }
 
+  function updateShape(id: string, patch: Partial<PlacedShapeElement>, options: UpdateShapeOptions = {}) {
+    const previousShapes = placedShapes.value
+    let hasChanged = false
+    let changedPaths: string[] = []
+    const nextShapes = previousShapes.map((shape) => {
+      if (shape.id !== id) {
+        return shape
+      }
+
+      const nextShape = normalizePlacedShape({
+        ...shape,
+        ...patch,
+      })
+      if (shouldClearShapeAnchor(patch)) {
+        delete nextShape.anchor
+      } else if (shape.anchor && (patch.width !== undefined || patch.height !== undefined)) {
+        nextShape.anchor = updateShapeAnchorSize(shape.anchor, nextShape.width, nextShape.height)
+      }
+      changedPaths = getChangedShapePaths(shape, nextShape)
+      hasChanged = changedPaths.length > 0
+      return nextShape
+    })
+
+    if (!hasChanged) {
+      return
+    }
+
+    if (options.recordUndo !== false) {
+      pushUndoSnapshot({ placedShapes: previousShapes }, { coalesceKey: `shape:${id}:${changedPaths.join('|')}` })
+    }
+
+    placedShapes.value = nextShapes
+    if (options.refreshPreview !== false) {
+      bumpRenderRevision()
+    }
+  }
+
+  function removeShape(id: string) {
+    pushUndoSnapshot()
+    placedShapes.value = placedShapes.value.filter((shape) => shape.id !== id)
+    bumpRenderRevision()
+  }
+
   function bumpRenderRevision() {
     syncAnchoredTextBoxesToLayout()
+    syncAnchoredShapesToLayout()
     renderRevision.value += 1
   }
 
@@ -984,6 +1059,100 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
+  function syncAnchoredShapesToLayout() {
+    if (!placedShapes.value.some((shape) => shape.anchor)) {
+      return
+    }
+
+    const layout = longImageLayout.value
+    let hasChanged = false
+    const nextShapes = placedShapes.value.map((shape) => {
+      if (!shape.anchor) {
+        return shape
+      }
+
+      const resolved = configPayloadToShape(
+        {
+          coordinateSpace: shape.anchor.coordinateSpace,
+          kind: shape.kind,
+          x: shape.anchor.x,
+          y: shape.anchor.y,
+          width: shape.anchor.width,
+          height: shape.anchor.height,
+          rotation: shape.rotation,
+          opacity: shape.opacity,
+          fillColor: shape.fillColor,
+          strokeColor: shape.strokeColor,
+          strokeWidth: shape.strokeWidth,
+          radius: shape.radius,
+          bevel: shape.bevel,
+        },
+        layout,
+      )
+      const nextShape = normalizePlacedShape({
+        ...shape,
+        x: resolved.x,
+        y: resolved.y,
+        width: resolved.width,
+        height: resolved.height,
+      })
+
+      hasChanged =
+        hasChanged ||
+        shape.x !== nextShape.x ||
+        shape.y !== nextShape.y ||
+        shape.width !== nextShape.width ||
+        shape.height !== nextShape.height
+
+      return nextShape
+    })
+
+    if (hasChanged) {
+      placedShapes.value = nextShapes
+    }
+  }
+
+  function shouldClearShapeAnchor(patch: Partial<PlacedShapeElement>) {
+    return patch.x !== undefined || patch.y !== undefined || patch.width !== undefined || patch.height !== undefined
+  }
+
+  function updateShapeAnchorSize(anchor: NonNullable<PlacedShapeElement['anchor']>, width: number, height: number) {
+    if (anchor.coordinateSpace === 'header') {
+      const scale = longImageLayout.value.header?.scale ?? 1
+      return {
+        ...anchor,
+        width: scale > 0 ? width / scale : width,
+        height: scale > 0 ? height / scale : height,
+      }
+    }
+
+    return {
+      ...anchor,
+      width,
+      height,
+    }
+  }
+
+  function getChangedShapePaths(first: PlacedShapeElement, second: PlacedShapeElement) {
+    const paths: string[] = []
+
+    if (first.kind !== second.kind) paths.push('kind')
+    if (first.x !== second.x) paths.push('x')
+    if (first.y !== second.y) paths.push('y')
+    if (first.width !== second.width) paths.push('width')
+    if (first.height !== second.height) paths.push('height')
+    if (first.rotation !== second.rotation) paths.push('rotation')
+    if (first.opacity !== second.opacity) paths.push('opacity')
+    if (first.fillColor !== second.fillColor) paths.push('fillColor')
+    if (first.strokeColor !== second.strokeColor) paths.push('strokeColor')
+    if (first.strokeWidth !== second.strokeWidth) paths.push('strokeWidth')
+    if (first.radius !== second.radius) paths.push('radius')
+    if (first.bevel !== second.bevel) paths.push('bevel')
+    if (JSON.stringify(first.anchor ?? null) !== JSON.stringify(second.anchor ?? null)) paths.push('anchor')
+
+    return paths
+  }
+
   function getChangedSettingPaths(first: WorkspaceSettings, second: WorkspaceSettings) {
     return getChangedObjectPaths(first, second, 'settings')
   }
@@ -1032,6 +1201,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       decorationImage: moduleDecorationImage.value ? { ...moduleDecorationImage.value } : null,
       assetStats: assetStats.value ? { ...assetStats.value } : null,
       textBoxes: overrides.textBoxes ?? textBoxes.value,
+      placedShapes: overrides.placedShapes ?? placedShapes.value,
     })
   }
 
@@ -1135,6 +1305,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
           style: normalizeTextBoxStyle(tb.style),
         }))
       }
+      if (Array.isArray(state.placedShapes)) {
+        placedShapes.value = state.placedShapes.map((shape: PlacedShapeElement) => normalizePlacedShape(shape))
+      } else {
+        placedShapes.value = []
+      }
 
       bumpRenderRevision()
       return true
@@ -1171,9 +1346,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     hasRequiredImages,
     hasPendingSettings,
     textBoxes,
+    placedShapes,
     addTextBox,
+    addShape,
     updateTextBox,
+    updateShape,
     removeTextBox,
+    removeShape,
     importTemplateImage,
     importAssetFolder,
     importAssetArchive,

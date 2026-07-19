@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, Edit, Refresh, RefreshLeft, Setting } from '@element-plus/icons-vue'
+import { Box, Download, Edit, Refresh, RefreshLeft, Setting } from '@element-plus/icons-vue'
 import { useWorkspaceContext } from '../contexts/workspaceContext'
 
 const {
@@ -10,6 +10,8 @@ const {
   canvasViewportStyle,
   editingTextBox,
   editingTextBoxId,
+  editingShape,
+  editingShapeId,
   editorOverlayStyle,
   editorText,
   editorTextareaRef,
@@ -22,6 +24,9 @@ const {
   handleEditorCancel,
   handleTextBoxMovePointerDown,
   handleTextBoxResizePointerDown,
+  handleShapeMovePointerDown,
+  handleShapeResizePointerDown,
+  handleShapeRotatePointerDown,
   handleUndo,
   hasRenderablePreview,
   imageCount,
@@ -33,8 +38,13 @@ const {
   previewScale,
   progress,
   resetWorkspace,
+  selectShapeTool,
+  shapeKindOptions,
+  shapeOverlayStyle,
+  shapeToolActive,
   store,
   textToolActive,
+  toggleTextTool,
 } = useWorkspaceContext()
 </script>
 
@@ -60,10 +70,22 @@ const {
             <el-icon><Refresh /></el-icon>
           </button>
         </div>
-        <el-button :icon="Setting" @click="openFontManagerDialog">字体管理</el-button>
-        <el-button :icon="Edit" :type="textToolActive ? 'primary' : 'default'" @click="textToolActive = !textToolActive">
+        <el-button :icon="Setting" @click="openFontManagerDialog">管理字体</el-button>
+        <el-button :icon="Edit" :type="textToolActive ? 'primary' : 'default'" @click="toggleTextTool">
           {{ textToolActive ? '点击画布放置' : '文本框' }}
         </el-button>
+        <el-dropdown trigger="click" @command="selectShapeTool">
+          <el-button :icon="Box" :type="shapeToolActive ? 'primary' : 'default'">
+            {{ shapeToolActive ? '点击画布放置' : '图形' }}
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="option in shapeKindOptions" :key="option.value" :command="option.value">
+                {{ option.label }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button :icon="RefreshLeft" :disabled="!store.canUndo()" @click="handleUndo">撤回</el-button>
         <el-button :icon="Refresh" @click="resetWorkspace">重置</el-button>
         <el-button :icon="Download" :loading="isConfigExporting" :disabled="isExporting" @click="exportConfigFile">
@@ -78,7 +100,7 @@ const {
       </div>
     </header>
 
-    <section class="preview-stage" :class="{ 'text-tool-active': textToolActive }">
+    <section class="preview-stage" :class="{ 'text-tool-active': textToolActive, 'shape-tool-active': shapeToolActive }">
       <div v-if="hasRenderablePreview" class="canvas-preview" :style="canvasViewportStyle">
         <canvas
           ref="previewCanvas"
@@ -103,6 +125,19 @@ const {
             />
             <span class="canvas-textarea-overlay__resize-handle is-e" @pointerdown="handleTextBoxResizePointerDown('e', $event)" />
             <span class="canvas-textarea-overlay__resize-handle is-w" @pointerdown="handleTextBoxResizePointerDown('w', $event)" />
+          </div>
+        </div>
+        <div v-if="editingShapeId && editingShape" class="canvas-shape-overlay" :style="shapeOverlayStyle">
+          <div class="canvas-shape-overlay__frame" @pointerdown="handleShapeMovePointerDown">
+            <span class="canvas-shape-overlay__rotate-handle" @pointerdown="handleShapeRotatePointerDown" />
+            <span class="canvas-shape-overlay__resize-handle is-nw" @pointerdown="handleShapeResizePointerDown('nw', $event)" />
+            <span class="canvas-shape-overlay__resize-handle is-ne" @pointerdown="handleShapeResizePointerDown('ne', $event)" />
+            <span class="canvas-shape-overlay__resize-handle is-se" @pointerdown="handleShapeResizePointerDown('se', $event)" />
+            <span class="canvas-shape-overlay__resize-handle is-sw" @pointerdown="handleShapeResizePointerDown('sw', $event)" />
+            <span class="canvas-shape-overlay__resize-handle is-n" @pointerdown="handleShapeResizePointerDown('n', $event)" />
+            <span class="canvas-shape-overlay__resize-handle is-e" @pointerdown="handleShapeResizePointerDown('e', $event)" />
+            <span class="canvas-shape-overlay__resize-handle is-s" @pointerdown="handleShapeResizePointerDown('s', $event)" />
+            <span class="canvas-shape-overlay__resize-handle is-w" @pointerdown="handleShapeResizePointerDown('w', $event)" />
           </div>
         </div>
       </div>

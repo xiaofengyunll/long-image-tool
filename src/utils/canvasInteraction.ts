@@ -19,6 +19,7 @@ export function screenToCanvas(
 }
 
 import type { TextBox } from '../types/textBox'
+import type { PlacedShapeElement } from '../types/shape'
 
 type TextBoxRect = Pick<TextBox, 'id' | 'x' | 'y' | 'width' | 'height'>
 
@@ -42,6 +43,39 @@ export function hitTestTextBox(
     }
   }
   return null
+}
+
+export function hitTestShape(
+  x: number,
+  y: number,
+  shapes: PlacedShapeElement[],
+): PlacedShapeElement | null {
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const shape = shapes[i]!
+    const local = toShapeLocalPoint(x, y, shape)
+    const hotZone = shape.kind === 'line' ? Math.max(8, shape.strokeWidth + 6) : 0
+    if (
+      local.x >= -hotZone &&
+      local.x <= shape.width + hotZone &&
+      local.y >= -hotZone &&
+      local.y <= shape.height + hotZone
+    ) {
+      return shape
+    }
+  }
+  return null
+}
+
+function toShapeLocalPoint(x: number, y: number, shape: PlacedShapeElement) {
+  const centerX = shape.x + shape.width / 2
+  const centerY = shape.y + shape.height / 2
+  const radians = (-shape.rotation * Math.PI) / 180
+  const dx = x - centerX
+  const dy = y - centerY
+  return {
+    x: dx * Math.cos(radians) - dy * Math.sin(radians) + shape.width / 2,
+    y: dx * Math.sin(radians) + dy * Math.cos(radians) + shape.height / 2,
+  }
 }
 
 /**

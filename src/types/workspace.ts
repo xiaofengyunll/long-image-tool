@@ -1,4 +1,5 @@
 import type { TextBox, TextBoxStyle } from './textBox'
+import type { PlacedShapeElement, PlacedShapeKind } from './shape'
 
 export interface EdgeSpacing {
   top: number
@@ -64,6 +65,7 @@ export interface WorkspaceSettings extends TitleFontReference {
   backgroundColor: string
   padding: EdgeSpacing
   headerModuleGap: number
+  headerModuleSpacerHeight: number
   moduleFooterGap: number
   footerPadding: EdgeSpacing
   footerBackgroundColor: string | null
@@ -176,6 +178,12 @@ export interface LayoutRect {
   height: number
 }
 
+export interface TemplateExportRegion {
+  type: 'header' | 'headerModuleSpacer' | 'footer'
+  rect: LayoutRect
+  coordinateSpace: 'header' | 'footer'
+}
+
 export interface TemplateImageLayout {
   type: 'header' | 'footer'
   image: TemplateImage
@@ -236,11 +244,14 @@ export interface LongImageLayout {
   bodyRect: LayoutRect
   header: TemplateImageLayout | null
   headerTransitionRect: LayoutRect | null
+  headerModuleSpacer: LayoutRect | null
   footer: TemplateImageLayout | null
   footerAreaRect: LayoutRect | null
   footerTransitionRect: LayoutRect | null
   modules: ModuleLayout[]
   textBoxes: TextBox[]
+  placedShapes: PlacedShapeElement[]
+  templateExportRegions: TemplateExportRegion[]
   stats: {
     moduleCount: number
     imageCount: number
@@ -269,6 +280,24 @@ export interface ConfigTextBoxPayload {
   style: TextBoxStyle
 }
 
+export type ConfigShapeCoordinateSpace = 'canvas' | 'header' | 'footer'
+
+export interface ConfigShapePayload {
+  coordinateSpace?: ConfigShapeCoordinateSpace
+  kind: PlacedShapeKind
+  x: number
+  y: number
+  width: number
+  height: number
+  rotation: number
+  opacity: number
+  fillColor: string
+  strokeColor: string
+  strokeWidth: number
+  radius: number
+  bevel: number
+}
+
 export interface WorkspaceConfigFile {
   version: 1
   exportedAt: string
@@ -277,4 +306,5 @@ export interface WorkspaceConfigFile {
   moduleHeaderDecorationImage: ConfigImagePayload | null
   settings: WorkspaceSettings
   textBoxes?: ConfigTextBoxPayload[]
+  shapes?: ConfigShapePayload[]
 }
