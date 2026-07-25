@@ -175,6 +175,15 @@ describe('configFile utilities', () => {
     expect(missingFooterConfig.footerImage).toBeNull()
   })
 
+  it('imports historical configs without the shapes field', async () => {
+    const historicalConfig = validConfig() as WorkspaceConfigFile & { shapes?: unknown }
+    delete historicalConfig.shapes
+
+    const config = await readWorkspaceConfigFile(configFile(historicalConfig))
+
+    expect(config.shapes).toEqual([])
+  })
+
   it('imports and preserves text boxes with template-relative coordinate spaces', async () => {
     const config = await readWorkspaceConfigFile(
       configFile({
@@ -241,7 +250,7 @@ describe('configFile utilities', () => {
     expect(config.shapes).toEqual([
       {
         coordinateSpace: 'header',
-        kind: 'roundedRect',
+        kind: 'rect',
         x: 10,
         y: 20,
         width: 100,
@@ -251,19 +260,109 @@ describe('configFile utilities', () => {
         fillColor: '#ffffff',
         strokeColor: '#111111',
         strokeWidth: 2,
-        radius: 8,
-        bevel: 0,
+        cornerStyle: 'rounded',
+        cornerSize: 8,
+        parallelogramOffset: 0,
       },
     ])
   })
 
+  it('migrates beveled rectangles and preserves normalized shape fields on re-import', async () => {
+    const historical = await readWorkspaceConfigFile(configFile({
+      ...validConfig(),
+      shapes: [{
+        coordinateSpace: 'header',
+        kind: 'beveledRect',
+        x: 1,
+        y: 2,
+        width: 80,
+        height: 40,
+        rotation: -12,
+        opacity: 0.8,
+        fillColor: '#ffffff',
+        strokeColor: '#222222',
+        strokeWidth: 3,
+        radius: 0,
+        bevel: 14,
+      }],
+    }))
+
+    expect(historical.shapes?.[0]).toMatchObject({
+      kind: 'rect',
+      cornerStyle: 'beveled',
+      cornerSize: 14,
+      parallelogramOffset: 0,
+    })
+
+    const roundTripped = await readWorkspaceConfigFile(configFile({
+      ...validConfig(),
+      shapes: historical.shapes,
+    }))
+    expect(roundTripped.shapes).toEqual(historical.shapes)
+  })
+
+  it('normalizes parallelogram offsets and unsupported corner styles', async () => {
+    const config = await readWorkspaceConfigFile(configFile({
+      ...validConfig(),
+      shapes: [{
+        coordinateSpace: 'header',
+        kind: 'parallelogram',
+        x: 1,
+        y: 2,
+        width: 40,
+        height: 20,
+        rotation: 0,
+        opacity: 1,
+        fillColor: '#ffffff',
+        strokeColor: '#222222',
+        strokeWidth: 1,
+        cornerStyle: 'beveled',
+        cornerSize: 6,
+        parallelogramOffset: -100,
+      }],
+    }))
+
+    expect(config.shapes?.[0]).toMatchObject({
+      kind: 'parallelogram',
+      cornerStyle: 'square',
+      cornerSize: 6,
+      parallelogramOffset: -39,
+    })
+  })
+
   it('rejects malformed shape config payloads with clear messages', async () => {
+    const validShape = {
+      coordinateSpace: 'header',
+      kind: 'rect',
+      x: 10,
+      y: 20,
+      width: 100,
+      height: 30,
+      rotation: 0,
+      opacity: 1,
+      fillColor: '#ffffff',
+      strokeColor: '#111111',
+      strokeWidth: 2,
+      cornerStyle: 'square',
+      cornerSize: 0,
+      parallelogramOffset: 0,
+    }
+
     await expect(
       readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: { kind: 'rect' } })),
     ).rejects.toThrow('配置文件中的图形结构无效')
     await expect(
-      readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: [{ kind: 'star' }] })),
+      readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: [{ ...validShape, kind: 'star' }] })),
     ).rejects.toThrow('配置文件中的第 1 个图形类型无效')
+    await expect(
+      readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: [{ ...validShape, coordinateSpace: 'body' }] })),
+    ).rejects.toThrow('配置文件中的第 1 个图形坐标空间无效')
+    await expect(
+      readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: [{ ...validShape, width: undefined }] })),
+    ).rejects.toThrow('配置文件中的第 1 个图形字段 width 无效')
+    await expect(
+      readWorkspaceConfigFile(configFile({ ...validConfig(), shapes: [{ ...validShape, opacity: 2 }] })),
+    ).rejects.toThrow('配置文件中的第 1 个图形字段 opacity 无效')
   })
 
   it('rejects unsupported versions, incomplete configs, and invalid JSON', async () => {

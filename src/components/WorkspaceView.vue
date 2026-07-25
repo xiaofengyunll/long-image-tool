@@ -32,6 +32,7 @@ const {
   imageCount,
   isConfigExporting,
   isExporting,
+  liveShape,
   moduleCount,
   openFontManagerDialog,
   previewCanvas,
@@ -40,7 +41,9 @@ const {
   resetWorkspace,
   selectShapeTool,
   shapeKindOptions,
+  shapeLiveStyle,
   shapeOverlayStyle,
+  shapeSvgGeometry,
   shapeToolActive,
   store,
   textToolActive,
@@ -140,6 +143,33 @@ const {
             <span class="canvas-shape-overlay__resize-handle is-w" @pointerdown="handleShapeResizePointerDown('w', $event)" />
           </div>
         </div>
+        <svg
+          v-if="liveShape && shapeSvgGeometry"
+          class="canvas-shape-live"
+          :style="shapeLiveStyle"
+          :viewBox="`0 0 ${liveShape.width} ${liveShape.height}`"
+          aria-hidden="true"
+        >
+          <ellipse
+            v-if="shapeSvgGeometry.type === 'ellipse'"
+            :cx="shapeSvgGeometry.centerX"
+            :cy="shapeSvgGeometry.centerY"
+            :rx="shapeSvgGeometry.radiusX"
+            :ry="shapeSvgGeometry.radiusY"
+            :fill="liveShape.fillColor"
+            :stroke="liveShape.strokeWidth > 0 ? liveShape.strokeColor : 'none'"
+            :stroke-width="liveShape.strokeWidth"
+          />
+          <path
+            v-else
+            :d="shapeSvgGeometry.pathData"
+            :fill="liveShape.kind === 'line' ? 'none' : liveShape.fillColor"
+            :stroke="liveShape.strokeWidth > 0 ? liveShape.strokeColor : 'none'"
+            :stroke-width="liveShape.strokeWidth"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
       </div>
       <el-empty v-if="!hasRenderablePreview" class="preview-empty" description="导入模板或素材后生成预览" :image-size="96" />
     </section>

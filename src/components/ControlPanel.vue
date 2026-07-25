@@ -27,9 +27,13 @@ const {
   canImportCustomFonts,
   canUseEyeDropper,
   canUsePsbImport,
+  centerEditingTextBoxHorizontally,
+  centerEditingShapeHorizontally,
   deleteEditingTextBox,
   deleteEditingShape,
   editingShape,
+  editingShapeMaxCornerSize,
+  editingShapeMaxOffset,
   editingShapeId,
   editingTextBox,
   editingTextBoxId,
@@ -63,6 +67,8 @@ const {
   unavailableLocalTitleFontCount,
   useDesktopImportPicker,
   updateRowCropRatioRule,
+  updateEditingShape,
+  updateEditingTextBox,
 } = useWorkspaceContext()
 
 function setEditorText(value: string) {
@@ -675,7 +681,7 @@ function setEditorText(value: string) {
               <el-select
                 :model-value="editingTextBox!.style.fontFamily"
                 filterable
-                @update:model-value="(val: string) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, fontFamily: val } })"
+                @update:model-value="(val: string) => updateEditingTextBox({ style: { ...editingTextBox!.style, fontFamily: val } })"
               >
                 <el-option
                   v-for="font in textBoxFontOptions"
@@ -692,7 +698,7 @@ function setEditorText(value: string) {
                 :max="200"
                 :step="1"
                 controls-position="right"
-                @update:model-value="(val: number | undefined) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, fontSize: val as number } })"
+                @update:model-value="(val: number | undefined) => updateEditingTextBox({ style: { ...editingTextBox!.style, fontSize: val as number } })"
               />
             </el-form-item>
             <el-form-item label="行高">
@@ -703,25 +709,25 @@ function setEditorText(value: string) {
                 :step="0.05"
                 :precision="2"
                 controls-position="right"
-                @update:model-value="(val: number | undefined) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, lineHeight: Number(val) } })"
+                @update:model-value="(val: number | undefined) => updateEditingTextBox({ style: { ...editingTextBox!.style, lineHeight: Number(val) } })"
               />
             </el-form-item>
             <el-form-item label="颜色">
               <el-color-picker
                 :model-value="editingTextBox!.style.color"
-                @update:model-value="(val: string | null) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, color: val || '#20242a' } })"
+                @update:model-value="(val: string | null) => updateEditingTextBox({ style: { ...editingTextBox!.style, color: val || '#20242a' } })"
               />
             </el-form-item>
             <div style="display:flex;gap:8px;align-items:center">
               <el-checkbox
                 :model-value="editingTextBox!.style.bold"
-                @update:model-value="(val: any) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, bold: Boolean(val) } })"
+                @update:model-value="(val: any) => updateEditingTextBox({ style: { ...editingTextBox!.style, bold: Boolean(val) } })"
               >
                 加粗
               </el-checkbox>
               <el-checkbox
                 :model-value="editingTextBox!.style.italic"
-                @update:model-value="(val: any) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, italic: Boolean(val) } })"
+                @update:model-value="(val: any) => updateEditingTextBox({ style: { ...editingTextBox!.style, italic: Boolean(val) } })"
               >
                 斜体
               </el-checkbox>
@@ -729,16 +735,21 @@ function setEditorText(value: string) {
             <el-form-item label="对齐">
               <el-radio-group
                 :model-value="editingTextBox!.style.textAlign"
-                @update:model-value="(val: any) => store.updateTextBox(editingTextBox!.id, { style: { ...editingTextBox!.style, textAlign: val as TextBoxStyle['textAlign'] } })"
+                @update:model-value="(val: any) => updateEditingTextBox({ style: { ...editingTextBox!.style, textAlign: val as TextBoxStyle['textAlign'] } })"
               >
                 <el-radio value="left">左</el-radio>
                 <el-radio value="center">中</el-radio>
                 <el-radio value="right">右</el-radio>
               </el-radio-group>
             </el-form-item>
-            <el-button type="danger" plain :icon="Delete" @click="deleteEditingTextBox">
-              删除文本框
-            </el-button>
+            <div class="editor-actions">
+              <el-button class="wide-action" plain @click="centerEditingTextBoxHorizontally">
+                基于长图水平居中
+              </el-button>
+              <el-button class="wide-action" type="danger" plain :icon="Delete" @click="deleteEditingTextBox">
+                删除文本框
+              </el-button>
+            </div>
           </el-form>
         </div>
       </section>
@@ -753,7 +764,7 @@ function setEditorText(value: string) {
             <el-form-item label="图形类型">
               <el-select
                 :model-value="editingShape!.kind"
-                @update:model-value="(val: any) => store.updateShape(editingShape!.id, { kind: val })"
+                @update:model-value="(val: any) => updateEditingShape({ kind: val })"
               >
                 <el-option
                   v-for="option in shapeKindOptions"
@@ -763,30 +774,61 @@ function setEditorText(value: string) {
                 />
               </el-select>
             </el-form-item>
-            <div class="form-grid">
+            <el-form-item v-if="editingShape!.kind === 'line'" label="填充色">
+              <el-color-picker
+                :model-value="editingShape!.strokeColor"
+                show-alpha
+                @update:model-value="(val: string | null) => updateEditingShape({ fillColor: val || '#409eff', strokeColor: val || '#409eff' })"
+              />
+            </el-form-item>
+            <div v-else class="form-grid">
               <el-form-item label="填充色">
                 <el-color-picker
                   :model-value="editingShape!.fillColor"
                   show-alpha
-                  @update:model-value="(val: string | null) => store.updateShape(editingShape!.id, { fillColor: val || 'rgba(64, 158, 255, 0.18)' })"
+                  @update:model-value="(val: string | null) => updateEditingShape({ fillColor: val || 'rgba(64, 158, 255, 0)' })"
                 />
               </el-form-item>
               <el-form-item label="描边色">
                 <el-color-picker
                   :model-value="editingShape!.strokeColor"
                   show-alpha
-                  @update:model-value="(val: string | null) => store.updateShape(editingShape!.id, { strokeColor: val || '#409eff' })"
+                  @update:model-value="(val: string | null) => updateEditingShape({ strokeColor: val || '#409eff' })"
                 />
               </el-form-item>
             </div>
-            <el-form-item label="描边宽度">
+            <div v-if="editingShape!.kind === 'line'" class="form-grid">
+              <el-form-item label="线条长度">
+                <el-input-number
+                  :model-value="editingShape!.width"
+                  :min="8"
+                  :max="20000"
+                  :step="0.01"
+                  :precision="2"
+                  controls-position="right"
+                  @update:model-value="(val: number | undefined) => updateEditingShape({ width: Number(val) })"
+                />
+              </el-form-item>
+              <el-form-item label="线条宽度">
+                <el-input-number
+                  :model-value="editingShape!.strokeWidth"
+                  :min="0"
+                  :max="80"
+                  :step="0.01"
+                  :precision="2"
+                  controls-position="right"
+                  @update:model-value="(val: number | undefined) => updateEditingShape({ strokeWidth: Number(val) })"
+                />
+              </el-form-item>
+            </div>
+            <el-form-item v-else label="描边宽度">
               <el-input-number
                 :model-value="editingShape!.strokeWidth"
                 :min="0"
                 :max="80"
                 :step="1"
                 controls-position="right"
-                @update:model-value="(val: number | undefined) => store.updateShape(editingShape!.id, { strokeWidth: Number(val) })"
+                @update:model-value="(val: number | undefined) => updateEditingShape({ strokeWidth: Number(val) })"
               />
             </el-form-item>
             <el-form-item label="透明度">
@@ -796,27 +838,40 @@ function setEditorText(value: string) {
                 :max="1"
                 :step="0.05"
                 show-input
-                @update:model-value="(val: number | number[]) => store.updateShape(editingShape!.id, { opacity: Number(val) })"
+                @update:model-value="(val: number | number[]) => updateEditingShape({ opacity: Number(val) })"
               />
             </el-form-item>
-            <el-form-item v-if="editingShape!.kind === 'roundedRect'" label="圆角">
+            <el-form-item v-if="editingShape!.kind === 'rect' || editingShape!.kind === 'parallelogram'" label="角样式">
+              <el-select
+                :model-value="editingShape!.cornerStyle"
+                @update:model-value="(val: any) => updateEditingShape({ cornerStyle: val })"
+              >
+                <el-option :label="editingShape!.kind === 'parallelogram' ? '尖角' : '直角'" value="square" />
+                <el-option label="圆角" value="rounded" />
+                <el-option v-if="editingShape!.kind === 'rect'" label="斜切角" value="beveled" />
+              </el-select>
+            </el-form-item>
+            <el-form-item
+              v-if="(editingShape!.kind === 'rect' && editingShape!.cornerStyle !== 'square') || (editingShape!.kind === 'parallelogram' && editingShape!.cornerStyle === 'rounded')"
+              label="角尺寸"
+            >
               <el-input-number
-                :model-value="editingShape!.radius"
+                :model-value="editingShape!.cornerSize"
                 :min="0"
-                :max="400"
+                :max="editingShapeMaxCornerSize"
                 :step="1"
                 controls-position="right"
-                @update:model-value="(val: number | undefined) => store.updateShape(editingShape!.id, { radius: Number(val) })"
+                @update:model-value="(val: number | undefined) => updateEditingShape({ cornerSize: Number(val) })"
               />
             </el-form-item>
-            <el-form-item v-if="editingShape!.kind === 'beveledRect'" label="斜切距离">
+            <el-form-item v-if="editingShape!.kind === 'parallelogram'" label="差长">
               <el-input-number
-                :model-value="editingShape!.bevel"
-                :min="0"
-                :max="400"
+                :model-value="editingShape!.parallelogramOffset"
+                :min="-editingShapeMaxOffset"
+                :max="editingShapeMaxOffset"
                 :step="1"
                 controls-position="right"
-                @update:model-value="(val: number | undefined) => store.updateShape(editingShape!.id, { bevel: Number(val) })"
+                @update:model-value="(val: number | undefined) => updateEditingShape({ parallelogramOffset: Number(val) })"
               />
             </el-form-item>
             <el-form-item label="旋转">
@@ -826,12 +881,17 @@ function setEditorText(value: string) {
                 :max="180"
                 :step="1"
                 show-input
-                @update:model-value="(val: number | number[]) => store.updateShape(editingShape!.id, { rotation: Number(val) })"
+                @update:model-value="(val: number | number[]) => updateEditingShape({ rotation: Number(val) })"
               />
             </el-form-item>
-            <el-button type="danger" plain :icon="Delete" @click="deleteEditingShape">
-              删除图形
-            </el-button>
+            <div class="editor-actions">
+              <el-button class="wide-action" plain @click="centerEditingShapeHorizontally">
+                基于长图水平居中
+              </el-button>
+              <el-button class="wide-action" type="danger" plain :icon="Delete" @click="deleteEditingShape">
+                删除图形
+              </el-button>
+            </div>
           </el-form>
         </div>
       </section>

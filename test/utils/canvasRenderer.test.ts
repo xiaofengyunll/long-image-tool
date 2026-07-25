@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createHeaderBottomBlendPixels,
   createEdgeExtensionPixels,
+  drawPlacedShape,
   drawBodyTransition,
   drawSolidRect,
   extractTemplateEdgeLayer,
+  getHeaderTransitionDrawRect,
 } from '../../src/utils/canvasRenderer'
+import type { LongImageLayout } from '../../src/types/workspace'
 
 // happy-dom lacks Canvas 2D support — provide a minimal mock so
 // createEdgeExtensionPixels can read pixel data back from the edge
@@ -106,6 +109,49 @@ afterEach(() => {
 })
 
 describe('body transitions', () => {
+  it('renders rounded parallelograms through the shared geometry path', () => {
+    const context = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      globalAlpha: 1,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 0,
+      lineJoin: 'miter',
+      lineCap: 'butt',
+    } as unknown as CanvasRenderingContext2D
+
+    drawPlacedShape(context, {
+      id: 'shape-1',
+      kind: 'parallelogram',
+      x: 10,
+      y: 20,
+      width: 100,
+      height: 40,
+      rotation: 15,
+      opacity: 0.8,
+      fillColor: '#ffffff',
+      strokeColor: '#111111',
+      strokeWidth: 2,
+      cornerStyle: 'rounded',
+      cornerSize: 8,
+      parallelogramOffset: -20,
+    })
+
+    expect(context.quadraticCurveTo).toHaveBeenCalledTimes(4)
+    expect(context.fill).toHaveBeenCalledTimes(1)
+    expect(context.stroke).toHaveBeenCalledTimes(1)
+  })
+
   it('fills the complete footer area behind footer padding', () => {
     const { context } = mockContext()
 
@@ -115,6 +161,22 @@ describe('body transitions', () => {
     expect(context.fillStyle).toBe('#123456')
   })
 
+  it('resolves header transition drawing only when layout selected a target', () => {
+    const rect = { x: 0, y: 41, width: 244, height: 20 }
+
+    expect(getHeaderTransitionDrawRect({
+      headerTransitionRect: rect,
+      headerTransitionTarget: 'headerModuleSpacer',
+    } as LongImageLayout)).toBe(rect)
+    expect(getHeaderTransitionDrawRect({
+      headerTransitionRect: rect,
+      headerTransitionTarget: 'module',
+    } as LongImageLayout)).toBe(rect)
+    expect(getHeaderTransitionDrawRect({
+      headerTransitionRect: rect,
+      headerTransitionTarget: null,
+    } as LongImageLayout)).toBeNull()
+  })
   it('preserves bottom texture while gradually converging to the background color', () => {
     const source = new Uint8ClampedArray([
       100, 150, 200, 255,

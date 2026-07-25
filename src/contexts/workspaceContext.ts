@@ -24,6 +24,7 @@ import { LocalTitleFontLibrary } from '../utils/localFontLibrary'
 import { formatPsbParseError, isTauriDesktopRuntime } from '../utils/psbImport'
 import { derivePsbTemplateConfigPatch, matchPsbTemplateLayers } from '../utils/psbTemplate'
 import { normalizeImportedSettings } from '../utils/settings'
+import { getMaxShapeCornerSize, getShapeSelectionRect, getShapeSvgGeometry } from '../utils/shapeGeometry'
 import {
   DEFAULT_PSB_TEMPLATE_LAYER_NAME_CONFIG,
   type PsbCornerRadius,
@@ -34,8 +35,14 @@ import {
   type PsbTemplateLayerRole,
 } from '../types/psb'
 import { BUILT_IN_TITLE_FONTS, type ImportSlot, type LocalTitleFontRecord, type LongImageLayout, type RowCropRatioRule } from '../types/workspace'
-import { createDefaultTextBoxStyle } from '../types/textBox'
-import type { PlacedShapeElement, PlacedShapeKind } from '../types/shape'
+import { createDefaultTextBoxStyle, type TextBox } from '../types/textBox'
+import {
+  getDefaultShapeSize,
+  getMaxParallelogramOffset,
+  roundShapeDecimal,
+  type PlacedShapeElement,
+  type PlacedShapeKind,
+} from '../types/shape'
 
 interface PsbLayerTreeNode extends PsbLayerNode {
   label: string
@@ -70,6 +77,7 @@ interface EyeDropperConstructor {
 
 type TextBoxResizeHandle = 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw'
 type ShapeResizeHandle = TextBoxResizeHandle
+const MIN_SHAPE_SIZE = 8
 
 interface TextBoxPointerOperation {
   kind: 'move' | 'resize'
@@ -95,7 +103,188 @@ interface ShapePointerOperation {
   initialWidth: number
   initialHeight: number
   initialRotation: number
+  initialStrokeWidth: number
   hasUndoSnapshot?: boolean
+}
+
+interface LineResizeInput {
+  handle: ShapeResizeHandle
+  initialX: number
+  initialWidth: number
+  initialStrokeWidth: number
+  deltaX: number
+  deltaY: number
+  canvasWidth: number
+}
+
+interface CircleResizeInput {
+  handle: ShapeResizeHandle
+  initialX: number
+  initialY: number
+  initialDiameter: number
+  deltaX: number
+  deltaY: number
+  canvasWidth: number
+  canvasHeight: number
+}
+
+export function computeLineResizePatch(input: LineResizeInput) {
+  const originalLeft = input.initialX
+  const originalRight = input.initialX + input.initialWidth
+  let left = originalLeft
+  let right = originalRight
+
+  if (input.handle.includes('w')) {
+    left = Math.max(0, Math.min(originalLeft + input.deltaX, originalRight - 8))
+  }
+  if (input.handle.includes('e')) {
+    right = Math.max(originalLeft + 8, Math.min(input.canvasWidth, originalRight + input.deltaX))
+  }
+
+  let strokeWidth = input.initialStrokeWidth
+  if (input.handle.includes('n')) {
+    strokeWidth -= input.deltaY * 2
+  }
+  if (input.handle.includes('s')) {
+    strokeWidth += input.deltaY * 2
+  }
+
+  return {
+    x: roundShapeDecimal(left),
+    width: roundShapeDecimal(right - left),
+    strokeWidth: roundShapeDecimal(Math.max(0, Math.min(80, strokeWidth))),
+  }
+}
+
+export function computeCircleResizePatch(input: CircleResizeInput) {
+  const horizontalDelta = input.handle.includes('e')
+    ? input.deltaX
+    : input.handle.includes('w')
+      ? -input.deltaX
+      : null
+  const verticalDelta = input.handle.includes('s')
+    ? input.deltaY
+    : input.handle.includes('n')
+      ? -input.deltaY
+      : null
+  const diameterDelta = horizontalDelta === null
+    ? verticalDelta ?? 0
+    : verticalDelta === null
+      ? horizontalDelta
+      : Math.abs(horizontalDelta) >= Math.abs(verticalDelta)
+        ? horizontalDelta
+        : verticalDelta
+
+  const centerX = input.initialX + input.initialDiameter / 2
+  const centerY = input.initialY + input.initialDiameter / 2
+  const maxWidth = input.handle.includes('w')
+    ? input.initialX + input.initialDiameter
+    : input.handle.includes('e')
+      ? input.canvasWidth - input.initialX
+      : Math.min(centerX, input.canvasWidth - centerX) * 2
+  const maxHeight = input.handle.includes('n')
+    ? input.initialY + input.initialDiameter
+    : input.handle.includes('s')
+      ? input.canvasHeight - input.initialY
+      : Math.min(centerY, input.canvasHeight - centerY) * 2
+  const diameter = Math.max(MIN_SHAPE_SIZE, Math.min(maxWidth, maxHeight, input.initialDiameter + diameterDelta))
+  const x = input.handle.includes('w')
+    ? input.initialX + input.initialDiameter - diameter
+    : input.handle.includes('e')
+      ? input.initialX
+      : centerX - diameter / 2
+  const y = input.handle.includes('n')
+    ? input.initialY + input.initialDiameter - diameter
+    : input.handle.includes('s')
+      ? input.initialY
+      : centerY - diameter / 2
+
+  return {
+    x: roundShapeDecimal(x),
+    y: roundShapeDecimal(y),
+    width: roundShapeDecimal(diameter),
+    height: roundShapeDecimal(diameter),
+  }
+}
+
+interface AnimationFrameThrottleOptions {
+  requestFrame?: (callback: FrameRequestCallback) => number
+  cancelFrame?: (frameId: number) => void
+}
+
+export function createAsyncAnimationFrameThrottle(
+  task: () => void | Promise<void>,
+  options: AnimationFrameThrottleOptions = {},
+) {
+  const requestFrame = options.requestFrame ?? ((callback: FrameRequestCallback) => window.requestAnimationFrame(callback))
+  const cancelFrame = options.cancelFrame ?? ((frameId: number) => window.cancelAnimationFrame(frameId))
+  let frameId: number | null = null
+  let running = false
+  let pending = false
+  let disposed = false
+
+  async function runTask() {
+    try {
+      await task()
+    } finally {
+      running = false
+      if (pending && !disposed) {
+        schedule()
+      }
+    }
+  }
+
+  function schedule() {
+    if (disposed) return
+
+    pending = true
+    if (frameId !== null || running) return
+
+    frameId = requestFrame(() => {
+      frameId = null
+      if (disposed || !pending) return
+
+      pending = false
+      running = true
+      void runTask()
+    })
+  }
+
+  function clear() {
+    pending = false
+    if (frameId !== null) {
+      cancelFrame(frameId)
+      frameId = null
+    }
+  }
+
+  function cancel() {
+    disposed = true
+    clear()
+  }
+
+  return { schedule, clear, cancel }
+}
+
+export function clampShapePlacementPoint(
+  point: { x: number; y: number },
+  canvasWidth: number,
+  canvasHeight: number,
+  kind: PlacedShapeKind,
+) {
+  const shapeSize = getDefaultShapeSize(kind)
+  return {
+    x: Math.min(point.x, Math.max(0, canvasWidth - shapeSize.width)),
+    y: Math.min(point.y, Math.max(0, canvasHeight - shapeSize.height)),
+  }
+}
+
+export function shouldSelectShapeForCanvasClick(textToolActive: boolean, hasShapeHit: boolean) {
+  return hasShapeHit && !textToolActive
+}
+
+export function getHorizontallyCenteredShapeX(canvasWidth: number, shapeWidth: number) {
+  return roundShapeDecimal(Math.max(0, (canvasWidth - shapeWidth) / 2))
 }
 
 export const importCards: Array<{
@@ -247,6 +436,7 @@ export function createWorkspaceContext() {
   const selectedShapeKind = ref<PlacedShapeKind>('rect')
   const editingTextBoxId = ref<string | null>(null)
   const editingShapeId = ref<string | null>(null)
+  const liveShapeId = ref<string | null>(null)
   const editorText = ref('')
   const editorTextareaRef = ref<HTMLTextAreaElement | null>(null)
   const editorOriginalText = ref('')
@@ -327,14 +517,13 @@ export function createWorkspaceContext() {
   const activeExportController = ref<AbortController | null>(null)
   let renderSequence = 0
   let settingsSyncTimer: ReturnType<typeof setTimeout> | null = null
-  let renderPreviewTimer: ReturnType<typeof setTimeout> | null = null
   let textBoxHeightSyncFrame: number | null = null
   let previewScrollRestoreFrame: number | null = null
   let textBoxHeightSyncQueued = false
   let pendingTextBoxHeightSyncOptions: { refreshPreview?: boolean; recordUndo?: boolean } = {}
-  const RENDER_PREVIEW_DEBOUNCE_MS = 200
   const PREVIEW_RENDER_MAX_PIXEL_RATIO = 6
   const PREVIEW_RENDER_PIXEL_BUDGET = 48_000_000
+  const previewRenderThrottle = createAsyncAnimationFrameThrottle(renderPreview)
 
   watch(
     [settings, modules, moduleDecorationImage],
@@ -376,6 +565,10 @@ export function createWorkspaceContext() {
     if (!editingShapeId.value) return null
     return placedShapes.value.find((shape) => shape.id === editingShapeId.value) ?? null
   })
+  const liveShape = computed(() => {
+    if (!liveShapeId.value) return null
+    return placedShapes.value.find((shape) => shape.id === liveShapeId.value) ?? null
+  })
 
   const editorOverlayStyle = computed(() => {
     const tb = editingTextBox.value
@@ -400,14 +593,13 @@ export function createWorkspaceContext() {
   const DEFAULT_TEXT_BOX_STYLE = createDefaultTextBoxStyle()
   const DEFAULT_TEXT_BOX_HEIGHT = Math.round(DEFAULT_TEXT_BOX_STYLE.fontSize * DEFAULT_TEXT_BOX_STYLE.lineHeight)
   const MIN_TEXT_BOX_WIDTH = 10
-  const MIN_SHAPE_SIZE = 8
   const shapeKindOptions: Array<{ label: string; value: PlacedShapeKind }> = [
     { label: '矩形', value: 'rect' },
-    { label: '圆角矩形', value: 'roundedRect' },
+    { label: '圆形', value: 'circle' },
     { label: '椭圆', value: 'ellipse' },
     { label: '三角形', value: 'triangle' },
     { label: '线条', value: 'line' },
-    { label: '斜切矩形', value: 'beveledRect' },
+    { label: '平行四边形', value: 'parallelogram' },
   ]
 
   function isPointerInsideCanvas(event: MouseEvent, canvasRect: DOMRect) {
@@ -491,7 +683,8 @@ export function createWorkspaceContext() {
     }
 
     const shapeHit = hitTestShape(canvasPos.x, canvasPos.y, placedShapes.value)
-    if (shapeHit) {
+    const shouldSelectShape = shouldSelectShapeForCanvasClick(textToolActive.value, Boolean(shapeHit))
+    if (shapeHit && shouldSelectShape) {
       event.preventDefault()
       event.stopPropagation()
       textToolActive.value = false
@@ -503,8 +696,14 @@ export function createWorkspaceContext() {
     if (shapeToolActive.value) {
       event.preventDefault()
       event.stopPropagation()
-      const x = Math.min(canvasPos.x, Math.max(0, estimatedCanvasWidth.value - 120))
-      const y = Math.min(canvasPos.y, Math.max(0, estimatedCanvasHeight.value - 80))
+      const shapeOrigin = clampShapePlacementPoint(
+        canvasPos,
+        estimatedCanvasWidth.value,
+        estimatedCanvasHeight.value,
+        selectedShapeKind.value,
+      )
+      const x = shapeOrigin.x
+      const y = shapeOrigin.y
       const originalShapeCount = placedShapes.value.length
       store.addShape(selectedShapeKind.value, x, y)
       shapeToolActive.value = false
@@ -541,14 +740,35 @@ export function createWorkspaceContext() {
     const shape = editingShape.value
     if (!shape) return { display: 'none' }
     const scale = previewScale.value
+    const selectionRect = getShapeSelectionRect(shape)
     return {
-      left: `${shape.x * scale}px`,
-      top: `${shape.y * scale}px`,
-      width: `${Math.max(shape.width, MIN_SHAPE_SIZE) * scale}px`,
-      height: `${Math.max(shape.height, MIN_SHAPE_SIZE) * scale}px`,
+      left: `${selectionRect.x * scale}px`,
+      top: `${selectionRect.y * scale}px`,
+      width: `${Math.max(selectionRect.width, MIN_SHAPE_SIZE) * scale}px`,
+      height: `${Math.max(selectionRect.height, 1) * scale}px`,
       transform: `rotate(${shape.rotation}deg)`,
     }
   })
+  const shapeLiveStyle = computed(() => {
+    const shape = liveShape.value
+    if (!shape) return { display: 'none' }
+    const scale = previewScale.value
+    return {
+      left: `${shape.x * scale}px`,
+      top: `${shape.y * scale}px`,
+      width: `${shape.width * scale}px`,
+      height: `${shape.height * scale}px`,
+      opacity: shape.opacity,
+      transform: `rotate(${shape.rotation}deg)`,
+    }
+  })
+  const shapeSvgGeometry = computed(() => liveShape.value ? getShapeSvgGeometry(liveShape.value) : null)
+  const editingShapeMaxOffset = computed(() => editingShape.value
+    ? getMaxParallelogramOffset(editingShape.value.width)
+    : 0)
+  const editingShapeMaxCornerSize = computed(() => editingShape.value
+    ? getMaxShapeCornerSize(editingShape.value)
+    : 0)
 
   function handleTextBoxMovePointerDown(event: PointerEvent) {
     const tb = editingTextBox.value
@@ -609,9 +829,9 @@ export function createWorkspaceContext() {
       const maxX = Math.max(0, estimatedCanvasWidth.value - operation.initialWidth)
       const maxY = Math.max(0, estimatedCanvasHeight.value - operation.initialHeight)
       store.updateTextBox(operation.textBoxId, {
-        x: Math.max(0, Math.min(maxX, operation.initialX + deltaX)),
-        y: Math.max(0, Math.min(maxY, operation.initialY + deltaY)),
-      }, { recordUndo: false })
+        x: roundShapeDecimal(Math.max(0, Math.min(maxX, operation.initialX + deltaX))),
+        y: roundShapeDecimal(Math.max(0, Math.min(maxY, operation.initialY + deltaY))),
+      }, { recordUndo: false, refreshPreview: false })
       return
     }
 
@@ -631,9 +851,9 @@ export function createWorkspaceContext() {
     }
 
     store.updateTextBox(operation.textBoxId, {
-      x: left,
-      width: right - left,
-    }, { recordUndo: false })
+      x: roundShapeDecimal(left),
+      width: roundShapeDecimal(right - left),
+    }, { recordUndo: false, refreshPreview: false })
   }
 
   function handleTextBoxPointerUp() {
@@ -658,6 +878,7 @@ export function createWorkspaceContext() {
       initialWidth: shape.width,
       initialHeight: shape.height,
       initialRotation: shape.rotation,
+      initialStrokeWidth: shape.strokeWidth,
     })
   }
 
@@ -676,6 +897,7 @@ export function createWorkspaceContext() {
       initialWidth: shape.width,
       initialHeight: shape.height,
       initialRotation: shape.rotation,
+      initialStrokeWidth: shape.strokeWidth,
     })
   }
 
@@ -693,6 +915,7 @@ export function createWorkspaceContext() {
       initialWidth: shape.width,
       initialHeight: shape.height,
       initialRotation: shape.rotation,
+      initialStrokeWidth: shape.strokeWidth,
     })
   }
 
@@ -722,9 +945,9 @@ export function createWorkspaceContext() {
       const maxX = Math.max(0, estimatedCanvasWidth.value - operation.initialWidth)
       const maxY = Math.max(0, estimatedCanvasHeight.value - operation.initialHeight)
       store.updateShape(operation.shapeId, {
-        x: Math.max(0, Math.min(maxX, operation.initialX + deltaX)),
-        y: Math.max(0, Math.min(maxY, operation.initialY + deltaY)),
-      }, { recordUndo: false })
+        x: roundShapeDecimal(Math.max(0, Math.min(maxX, operation.initialX + deltaX))),
+        y: roundShapeDecimal(Math.max(0, Math.min(maxY, operation.initialY + deltaY))),
+      }, { recordUndo: false, refreshPreview: false })
       return
     }
 
@@ -735,12 +958,52 @@ export function createWorkspaceContext() {
       const centerX = (operation.initialX + operation.initialWidth / 2) * previewScale.value + canvasRect.left
       const centerY = (operation.initialY + operation.initialHeight / 2) * previewScale.value + canvasRect.top
       const angle = Math.atan2(event.clientY - centerY, event.clientX - centerX) * 180 / Math.PI + 90
-      store.updateShape(operation.shapeId, { rotation: Math.round(angle) }, { recordUndo: false })
+      store.updateShape(
+        operation.shapeId,
+        { rotation: Math.round(angle) },
+        { recordUndo: false, refreshPreview: false },
+      )
       return
     }
 
     const handle = operation.handle
     if (!handle) return
+
+    const activeShape = placedShapes.value.find((shape) => shape.id === operation.shapeId)
+    if (activeShape?.kind === 'line') {
+      store.updateShape(
+        operation.shapeId,
+        computeLineResizePatch({
+          handle,
+          initialX: operation.initialX,
+          initialWidth: operation.initialWidth,
+          initialStrokeWidth: operation.initialStrokeWidth,
+          deltaX,
+          deltaY,
+          canvasWidth: estimatedCanvasWidth.value,
+        }),
+        { recordUndo: false, refreshPreview: false },
+      )
+      return
+    }
+
+    if (activeShape?.kind === 'circle') {
+      store.updateShape(
+        operation.shapeId,
+        computeCircleResizePatch({
+          handle,
+          initialX: operation.initialX,
+          initialY: operation.initialY,
+          initialDiameter: operation.initialWidth,
+          deltaX,
+          deltaY,
+          canvasWidth: estimatedCanvasWidth.value,
+          canvasHeight: estimatedCanvasHeight.value,
+        }),
+        { recordUndo: false, refreshPreview: false },
+      )
+      return
+    }
 
     const originalLeft = operation.initialX
     const originalTop = operation.initialY
@@ -765,19 +1028,23 @@ export function createWorkspaceContext() {
     }
 
     store.updateShape(operation.shapeId, {
-      x: left,
-      y: top,
-      width: right - left,
-      height: bottom - top,
-    }, { recordUndo: false })
+      x: roundShapeDecimal(left),
+      y: roundShapeDecimal(top),
+      width: roundShapeDecimal(right - left),
+      height: roundShapeDecimal(bottom - top),
+    }, { recordUndo: false, refreshPreview: false })
   }
 
   function handleShapePointerUp() {
-    if (!shapePointerOperation.value) return
+    const operation = shapePointerOperation.value
+    if (!operation) return
     shapePointerOperation.value = null
     document.removeEventListener('pointermove', handleShapePointerMove)
     document.removeEventListener('pointerup', handleShapePointerUp)
     document.removeEventListener('pointercancel', handleShapePointerUp)
+    if (operation.hasUndoSnapshot) {
+      store.requestPreviewRefresh()
+    }
   }
 
   function measureEditingTextareaContentHeight() {
@@ -881,6 +1148,8 @@ export function createWorkspaceContext() {
       exitEditMode()
     }
     editingShapeId.value = shapeId
+    liveShapeId.value = shapeId
+    scheduleRenderPreview()
   }
 
   function exitEditMode() {
@@ -891,7 +1160,9 @@ export function createWorkspaceContext() {
   }
 
   function exitShapeEditMode() {
+    if (!editingShapeId.value) return
     editingShapeId.value = null
+    scheduleRenderPreview()
   }
 
   function commitEditorText() {
@@ -935,7 +1206,7 @@ export function createWorkspaceContext() {
   }
 
   function deselectEditingShape() {
-    editingShapeId.value = null
+    exitShapeEditMode()
   }
 
   /**
@@ -1011,6 +1282,25 @@ export function createWorkspaceContext() {
     exitEditMode()
   }
 
+  function updateEditingTextBox(patch: Partial<TextBox>) {
+    const textBoxId = editingTextBoxId.value
+    if (!textBoxId) return
+
+    // The selected text box is already represented by the HTML editor layer.
+    // Keep continuous controls off the expensive long-image Canvas path; the
+    // editing-id watcher commits the final state once editing ends.
+    store.updateTextBox(textBoxId, patch, { refreshPreview: false })
+  }
+
+  function centerEditingTextBoxHorizontally() {
+    const textBox = editingTextBox.value
+    if (!textBox) return
+
+    updateEditingTextBox({
+      x: getHorizontallyCenteredShapeX(estimatedCanvasWidth.value, textBox.width),
+    })
+  }
+
   watch(editingTextBoxId, (id) => {
     if (id) {
       nextTick(() => {
@@ -1041,7 +1331,7 @@ export function createWorkspaceContext() {
     ],
     () => {
       if (editingTextBoxId.value) {
-        syncEditingTextBoxHeightAfterLayout()
+        syncEditingTextBoxHeightAfterLayout({ refreshPreview: false })
       }
     },
     { flush: 'post' },
@@ -1058,8 +1348,7 @@ export function createWorkspaceContext() {
 
   onBeforeUnmount(() => {
     if (settingsSyncTimer) clearTimeout(settingsSyncTimer)
-    if (renderPreviewTimer) clearTimeout(renderPreviewTimer)
-    renderPreviewTimer = null
+    previewRenderThrottle.cancel()
     activeRenderController?.abort()
     activeExportController.value?.abort()
     handleTextBoxPointerUp()
@@ -1586,14 +1875,16 @@ export function createWorkspaceContext() {
 
   function getPreviewRenderLayout(): LongImageLayout {
     const textBoxId = editingTextBoxId.value
+    const shapeId = editingShapeId.value
     const layout = longImageLayout.value
-    if (!textBoxId) {
+    if (!textBoxId && !shapeId) {
       return layout
     }
 
     return {
       ...layout,
-      textBoxes: layout.textBoxes.filter((textBox) => textBox.id !== textBoxId),
+      textBoxes: textBoxId ? layout.textBoxes.filter((textBox) => textBox.id !== textBoxId) : layout.textBoxes,
+      placedShapes: shapeId ? layout.placedShapes.filter((shape) => shape.id !== shapeId) : layout.placedShapes,
     }
   }
 
@@ -1625,19 +1916,39 @@ export function createWorkspaceContext() {
     exitShapeEditMode()
   }
 
-  function scheduleRenderPreview() {
-    if (renderPreviewTimer) {
-      clearTimeout(renderPreviewTimer)
-    }
+  function updateEditingShape(patch: Partial<PlacedShapeElement>) {
+    const shapeId = editingShapeId.value
+    if (!shapeId) return
 
+    // The selected shape is rendered by the lightweight SVG layer. Updating
+    // the full long-image Canvas here would make sliders and color controls
+    // wait on an expensive render for every emitted value. Deselecting the
+    // shape performs the single Canvas commit for the final state.
+    store.updateShape(shapeId, patch, { refreshPreview: false })
+  }
+
+  function centerEditingShapeHorizontally() {
+    const shape = editingShape.value
+    if (!shape) return
+
+    updateEditingShape({
+      x: getHorizontallyCenteredShapeX(estimatedCanvasWidth.value, shape.width),
+    })
+  }
+
+  function scheduleRenderPreview() {
+    if (isExporting.value || isConfigExporting.value) {
+      return
+    }
     activeRenderController?.abort()
-    renderPreviewTimer = setTimeout(() => {
-      renderPreviewTimer = null
-      void renderPreview()
-    }, RENDER_PREVIEW_DEBOUNCE_MS)
+    previewRenderThrottle.schedule()
   }
 
   async function renderPreview() {
+    if (isExporting.value || isConfigExporting.value) {
+      return
+    }
+
     activeRenderController?.abort()
     const controller = new AbortController()
     activeRenderController = controller
@@ -1673,6 +1984,9 @@ export function createWorkspaceContext() {
         targetContext.imageSmoothingQuality = 'high'
         targetContext.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
         targetContext.drawImage(bufferCanvas, 0, 0)
+        if (!editingShapeId.value) {
+          liveShapeId.value = null
+        }
         store.completeRender(`Canvas 预览已更新：${estimatedCanvasWidth.value} × ${estimatedCanvasHeight.value}px`)
       }
     } catch (error) {
@@ -1821,13 +2135,15 @@ export function createWorkspaceContext() {
     }
 
     try {
+      isExporting.value = true
+      previewRenderThrottle.clear()
+      activeRenderController?.abort()
       if (editingTextBoxId.value && !commitEditorText()) {
         exitEditMode()
       }
       store.syncSettingsToApplied()
       await nextTick()
 
-      isExporting.value = true
       exportProgressDetail.value = null
       activeExportController.value?.abort()
       const exportController = new AbortController()
@@ -1961,6 +2277,8 @@ export function createWorkspaceContext() {
     canUsePsbImport,
     cancelAddFont,
     cancelExport,
+    centerEditingTextBoxHorizontally,
+    centerEditingShapeHorizontally,
     canvasElementStyle,
     canvasViewportStyle,
     copyPsbLayerNameFromMenu,
@@ -1971,6 +2289,8 @@ export function createWorkspaceContext() {
     editingTextBox,
     editingTextBoxId,
     editingShape,
+    editingShapeMaxCornerSize,
+    editingShapeMaxOffset,
     editingShapeId,
     editorOverlayStyle,
     editorText,
@@ -2020,6 +2340,7 @@ export function createWorkspaceContext() {
     isSelectingFontFile,
     isSelectingImport,
     localTitleFonts,
+    liveShape,
     moduleBorderStyleOptions,
     moduleCount,
     moduleDecorationImage,
@@ -2054,7 +2375,9 @@ export function createWorkspaceContext() {
     selectedTitleFontId,
     settings,
     shapeKindOptions,
+    shapeLiveStyle,
     shapeOverlayStyle,
+    shapeSvgGeometry,
     shapeToolActive,
     startAddFont,
     startEditFont,
@@ -2066,6 +2389,8 @@ export function createWorkspaceContext() {
     unavailableLocalTitleFontCount,
     useDesktopImportPicker,
     updateRowCropRatioRule,
+    updateEditingShape,
+    updateEditingTextBox,
     useDesktopFontFilePicker,
     addRowCropRatioRule,
     resetFontManagerDialog,

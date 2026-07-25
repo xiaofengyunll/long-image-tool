@@ -1,6 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { normalizeTextBoxStyle } from '../types/textBox'
-import { isPlacedShapeKind } from '../types/shape'
+import {
+  isConfigShapeKind,
+  isShapeCornerStyle,
+  normalizePlacedShape,
+  type ConfigShapeKind,
+  type ShapeCornerStyle,
+} from '../types/shape'
 import type {
   ConfigImagePayload,
   ConfigShapeCoordinateSpace,
@@ -112,7 +118,9 @@ async function validateWorkspaceConfigFile(value: unknown): Promise<WorkspaceCon
     moduleHeaderDecorationImage,
     settings: normalizeImportedSettings(value.settings),
     textBoxes: validateConfigTextBoxes(value.textBoxes),
-    shapes: validateConfigShapes(value.shapes),
+    // `shapes` was added after version 1 configs were already in use. Migrate
+    // those historical configs before entering the validator for the new field.
+    shapes: value.shapes === undefined ? [] : validateConfigShapes(value.shapes),
   }
 }
 
@@ -453,11 +461,7 @@ function validateConfigTextBox(value: unknown, index: number): ConfigTextBoxPayl
   }
 }
 
-function validateConfigShapes(value: unknown): ConfigShapePayload[] | undefined {
-  if (value === undefined) {
-    return undefined
-  }
-
+function validateConfigShapes(value: unknown): ConfigShapePayload[] {
   if (!Array.isArray(value)) {
     throw new Error('配置文件中的图形结构无效')
   }
@@ -470,29 +474,125 @@ function validateConfigShape(value: unknown, index: number): ConfigShapePayload 
     throw new Error(`配置文件中的第 ${index + 1} 个图形结构无效`)
   }
 
-  if (!isPlacedShapeKind(value.kind)) {
+  if (!isConfigShapeKind(value.kind)) {
     throw new Error(`配置文件中的第 ${index + 1} 个图形类型无效`)
   }
 
-  const coordinateSpace = normalizeConfigShapeCoordinateSpace(value.coordinateSpace)
+  const coordinateSpace = validateOptionalConfigShapeCoordinateSpace(value.coordinateSpace, index)
+  const rawKind = value.kind
+  const kind = rawKind === 'roundedRect' || rawKind === 'beveledRect' ? 'rect' : rawKind
+  const legacyCornerStyle = getLegacyCornerStyle(rawKind)
+  const cornerStyle = validateOptionalShapeCornerStyle(value.cornerStyle, index) ?? legacyCornerStyle
+  const legacyCornerSize = rawKind === 'roundedRect'
+    ? validateOptionalShapeNumber(value.radius, index, 'radius', { min: 0 })
+    : rawKind === 'beveledRect'
+      ? validateOptionalShapeNumber(value.bevel, index, 'bevel', { min: 0 })
+      : 0
+  const cornerSize = validateOptionalShapeNumber(value.cornerSize, index, 'cornerSize', { min: 0 }) ?? legacyCornerSize ?? 0
+  const parallelogramOffset = validateOptionalShapeNumber(
+    value.parallelogramOffset,
+    index,
+    'parallelogramOffset',
+  ) ?? 0
+  const normalized = normalizePlacedShape({
+    id: `shape-config-${index}`,
+    kind,
+    x: requireShapeNumber(value.x, index, 'x', { min: 0 }),
+    y: requireShapeNumber(value.y, index, 'y', { min: 0 }),
+    width: requireShapeNumber(value.width, index, 'width', { min: 0, exclusiveMin: true }),
+    height: requireShapeNumber(value.height, index, 'height', { min: 0, exclusiveMin: true }),
+    rotation: requireShapeNumber(value.rotation, index, 'rotation'),
+    opacity: requireShapeNumber(value.opacity, index, 'opacity', { min: 0, max: 1 }),
+    fillColor: requireShapeString(value.fillColor, index, 'fillColor'),
+    strokeColor: requireShapeString(value.strokeColor, index, 'strokeColor'),
+    strokeWidth: requireShapeNumber(value.strokeWidth, index, 'strokeWidth', { min: 0 }),
+    cornerStyle,
+    cornerSize,
+    parallelogramOffset,
+  })
 
   return {
     ...(coordinateSpace ? { coordinateSpace } : {}),
-    kind: value.kind,
-    x: normalizeNonNegativeNumber(value.x),
-    y: normalizeNonNegativeNumber(value.y),
-    width: normalizePositiveNumber(value.width, 1),
-    height: normalizePositiveNumber(value.height, 1),
-    rotation: normalizeFiniteNumber(value.rotation, 0),
-    opacity: normalizeNumberInRange(value.opacity, 0, 1, 1),
-    fillColor: normalizeString(value.fillColor, 'rgba(64, 158, 255, 0.18)'),
-    strokeColor: normalizeString(value.strokeColor, '#409eff'),
-    strokeWidth: normalizeNonNegativeNumber(value.strokeWidth),
-    radius: normalizeNonNegativeNumber(value.radius),
-    bevel: normalizeNonNegativeNumber(value.bevel),
+    kind: normalized.kind,
+    x: normalized.x,
+    y: normalized.y,
+    width: normalized.width,
+    height: normalized.height,
+    rotation: normalized.rotation,
+    opacity: normalized.opacity,
+    fillColor: normalized.fillColor,
+    strokeColor: normalized.strokeColor,
+    strokeWidth: normalized.strokeWidth,
+    cornerStyle: normalized.cornerStyle,
+    cornerSize: normalized.cornerSize,
+    parallelogramOffset: normalized.parallelogramOffset,
   }
 }
 
+function getLegacyCornerStyle(kind: ConfigShapeKind): ShapeCornerStyle {
+  if (kind === 'roundedRect') return 'rounded'
+  if (kind === 'beveledRect') return 'beveled'
+  return 'square'
+}
+
+function validateOptionalShapeCornerStyle(value: unknown, index: number): ShapeCornerStyle | undefined {
+  if (value === undefined) return undefined
+  if (isShapeCornerStyle(value)) return value
+  throw new Error(`配置文件中的第 ${index + 1} 个图形字段 cornerStyle 无效`)
+}
+
+function validateOptionalShapeNumber(
+  value: unknown,
+  index: number,
+  field: string,
+  options: { min?: number; max?: number; exclusiveMin?: boolean } = {},
+) {
+  return value === undefined ? undefined : requireShapeNumber(value, index, field, options)
+}
+
+function validateOptionalConfigShapeCoordinateSpace(value: unknown, index: number): ConfigShapeCoordinateSpace | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+
+  if (value === 'canvas' || value === 'header' || value === 'footer') {
+    return value
+  }
+
+  throw new Error(`配置文件中的第 ${index + 1} 个图形坐标空间无效`)
+}
+
+function requireShapeNumber(
+  value: unknown,
+  index: number,
+  field: string,
+  options: { min?: number; max?: number; exclusiveMin?: boolean } = {},
+) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`配置文件中的第 ${index + 1} 个图形字段 ${field} 无效`)
+  }
+
+  if (options.min !== undefined) {
+    const violatesMin = options.exclusiveMin ? value <= options.min : value < options.min
+    if (violatesMin) {
+      throw new Error(`配置文件中的第 ${index + 1} 个图形字段 ${field} 无效`)
+    }
+  }
+
+  if (options.max !== undefined && value > options.max) {
+    throw new Error(`配置文件中的第 ${index + 1} 个图形字段 ${field} 无效`)
+  }
+
+  return value
+}
+
+function requireShapeString(value: unknown, index: number, field: string) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`配置文件中的第 ${index + 1} 个图形字段 ${field} 无效`)
+  }
+
+  return value
+}
 function normalizeConfigTextBoxCoordinateSpace(value: unknown): ConfigTextBoxCoordinateSpace | undefined {
   return value === 'canvas' || value === 'header' || value === 'footer' ? value : undefined
 }

@@ -664,6 +664,16 @@ h2 {
   width: 100%;
 }
 
+.editor-actions {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.editor-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1496,8 +1506,16 @@ h2 {
 
 .canvas-shape-overlay {
   position: absolute;
-  z-index: 9;
+  z-index: 10;
   pointer-events: auto;
+  transform-origin: center;
+}
+
+.canvas-shape-live {
+  position: absolute;
+  z-index: 9;
+  overflow: visible;
+  pointer-events: none;
   transform-origin: center;
 }
 

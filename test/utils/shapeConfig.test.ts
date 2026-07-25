@@ -50,8 +50,9 @@ function shape(patch: Partial<PlacedShapeElement>): PlacedShapeElement {
     fillColor: '#ffffff',
     strokeColor: '#111111',
     strokeWidth: 2,
-    radius: 4,
-    bevel: 6,
+    cornerStyle: 'square',
+    cornerSize: 4,
+    parallelogramOffset: 0,
     ...patch,
   }
 }
@@ -86,6 +87,42 @@ describe('shapeConfig coordinate conversion', () => {
     })
   })
 
+  it('exports a shape spanning the header and its adjacent spacer as one header region', () => {
+    const currentLayout = layout()
+    const payload = shapeToTemplateConfigPayload(shape({
+      x: 20,
+      y: currentLayout.header!.rect.height - 8,
+      width: 40,
+      height: 20,
+      strokeWidth: 2,
+    }), currentLayout)
+
+    expect(payload).toMatchObject({
+      coordinateSpace: 'header',
+      x: 10,
+      y: 46,
+      width: 20,
+      height: 10,
+    })
+  })
+
+  it('uses the rotated visual bounds including stroke when assigning export regions', () => {
+    const currentLayout = layout()
+    const headerBottom = currentLayout.headerModuleSpacer!.y + currentLayout.headerModuleSpacer!.height
+    const inside = shape({ x: 60, y: headerBottom - 30, width: 30, height: 20, rotation: 25, strokeWidth: 2 })
+    const outsideAfterRotation = shape({
+      x: 60,
+      y: headerBottom - 20,
+      width: 30,
+      height: 18,
+      rotation: 45,
+      strokeWidth: 4,
+    })
+
+    expect(shapeToTemplateConfigPayload(inside, currentLayout)?.coordinateSpace).toBe('header')
+    expect(shapeToTemplateConfigPayload(outsideAfterRotation, currentLayout)).toBeNull()
+  })
+
   it('restores header and footer shape payloads to canvas coordinates', () => {
     const currentLayout = layout()
     const headerShape = configPayloadToShape({
@@ -100,8 +137,9 @@ describe('shapeConfig coordinate conversion', () => {
       fillColor: '#fff',
       strokeColor: '#111',
       strokeWidth: 1,
-      radius: 0,
-      bevel: 0,
+      cornerStyle: 'square',
+      cornerSize: 0,
+      parallelogramOffset: 0,
     }, currentLayout)
     const footerShape = configPayloadToShape({
       coordinateSpace: 'footer',
@@ -115,8 +153,9 @@ describe('shapeConfig coordinate conversion', () => {
       fillColor: 'transparent',
       strokeColor: '#111',
       strokeWidth: 2,
-      radius: 0,
-      bevel: 0,
+      cornerStyle: 'square',
+      cornerSize: 0,
+      parallelogramOffset: 0,
     }, currentLayout)
 
     expect(headerShape).toMatchObject({ x: 20, y: 110, width: 40, height: 20 })

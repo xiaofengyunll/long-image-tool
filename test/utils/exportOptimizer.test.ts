@@ -26,6 +26,7 @@ function layout(width = 1000, height = 2000): LongImageLayout {
     bodyRect: { x: 0, y: 0, width, height },
     header: null,
     headerTransitionRect: null,
+    headerTransitionTarget: null,
     footer: null,
     footerTransitionRect: null,
     modules: [],

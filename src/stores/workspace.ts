@@ -1084,8 +1084,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
           fillColor: shape.fillColor,
           strokeColor: shape.strokeColor,
           strokeWidth: shape.strokeWidth,
-          radius: shape.radius,
-          bevel: shape.bevel,
+          cornerStyle: shape.cornerStyle,
+          cornerSize: shape.cornerSize,
+          parallelogramOffset: shape.parallelogramOffset,
         },
         layout,
       )
@@ -1146,8 +1147,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (first.fillColor !== second.fillColor) paths.push('fillColor')
     if (first.strokeColor !== second.strokeColor) paths.push('strokeColor')
     if (first.strokeWidth !== second.strokeWidth) paths.push('strokeWidth')
-    if (first.radius !== second.radius) paths.push('radius')
-    if (first.bevel !== second.bevel) paths.push('bevel')
+    if (first.cornerStyle !== second.cornerStyle) paths.push('cornerStyle')
+    if (first.cornerSize !== second.cornerSize) paths.push('cornerSize')
+    if (first.parallelogramOffset !== second.parallelogramOffset) paths.push('parallelogramOffset')
     if (JSON.stringify(first.anchor ?? null) !== JSON.stringify(second.anchor ?? null)) paths.push('anchor')
 
     return paths
@@ -1351,6 +1353,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     addShape,
     updateTextBox,
     updateShape,
+    requestPreviewRefresh: bumpRenderRevision,
     removeTextBox,
     removeShape,
     importTemplateImage,

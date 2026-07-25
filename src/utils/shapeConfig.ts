@@ -1,7 +1,7 @@
 import { isPlacedShapeKind, normalizePlacedShape, type PlacedShapeElement } from '../types/shape'
-import type { ConfigShapePayload, LongImageLayout, LayoutRect, TemplateExportRegion } from '../types/workspace'
-
-const CONTAINMENT_EPSILON = 0.001
+import type { ConfigShapePayload, LongImageLayout, LayoutRect } from '../types/workspace'
+import { getContainingTemplateExportRegion } from './templateExportRegions'
+import { getShapeVisualBounds } from './shapeGeometry'
 
 export function shapeToConfigPayload(shape: PlacedShapeElement, layout: LongImageLayout): ConfigShapePayload {
   const templatePayload = shapeToTemplateConfigPayload(shape, layout)
@@ -13,7 +13,7 @@ export function shapeToConfigPayload(shape: PlacedShapeElement, layout: LongImag
 }
 
 export function shapeToTemplateConfigPayload(shape: PlacedShapeElement, layout: LongImageLayout): ConfigShapePayload | null {
-  const region = getContainingTemplateExportRegion(shape, layout)
+  const region = getContainingTemplateExportRegion(layout, getShapeVisualBounds(shape))
   if (!region) {
     return null
   }
@@ -42,8 +42,9 @@ export function configPayloadToShape(payload: ConfigShapePayload, layout: LongIm
     fillColor: payload.fillColor,
     strokeColor: payload.strokeColor,
     strokeWidth: payload.strokeWidth,
-    radius: payload.radius,
-    bevel: payload.bevel,
+    cornerStyle: payload.cornerStyle,
+    cornerSize: payload.cornerSize,
+    parallelogramOffset: payload.parallelogramOffset,
   })
 
   if (payload.coordinateSpace === 'header' && layout.header && layout.header.scale > 0) {
@@ -126,34 +127,13 @@ function shapeStylePayload(shape: PlacedShapeElement) {
     fillColor: normalizedShape.fillColor,
     strokeColor: normalizedShape.strokeColor,
     strokeWidth: normalizedShape.strokeWidth,
-    radius: normalizedShape.radius,
-    bevel: normalizedShape.bevel,
+    cornerStyle: normalizedShape.cornerStyle,
+    cornerSize: normalizedShape.cornerSize,
+    parallelogramOffset: normalizedShape.parallelogramOffset,
   }
 }
 
 function withoutRuntimeId(shape: PlacedShapeElement): Omit<PlacedShapeElement, 'id'> {
   const { id: _id, ...rest } = shape
   return rest
-}
-
-function getContainingTemplateExportRegion(shape: PlacedShapeElement, layout: LongImageLayout): TemplateExportRegion | null {
-  return layout.templateExportRegions.find((region) => containsShape(region.rect, shape)) ?? null
-}
-
-function containsShape(container: LayoutRect, shape: PlacedShapeElement) {
-  return containsRect(container, {
-    x: shape.x,
-    y: shape.y,
-    width: shape.width,
-    height: shape.height,
-  })
-}
-
-function containsRect(container: LayoutRect, child: LayoutRect) {
-  return (
-    child.x >= container.x - CONTAINMENT_EPSILON &&
-    child.y >= container.y - CONTAINMENT_EPSILON &&
-    child.x + child.width <= container.x + container.width + CONTAINMENT_EPSILON &&
-    child.y + child.height <= container.y + container.height + CONTAINMENT_EPSILON
-  )
 }

@@ -112,6 +112,41 @@ describe('workspace render revision', () => {
     })
   })
 
+  it('keeps continuous shape updates off the Canvas revision path and commits one boundary refresh', () => {
+    const store = useWorkspaceStore()
+    store.addShape('parallelogram', 10, 20)
+    const shapeId = store.placedShapes[0]!.id
+    const revisionBeforeDrag = store.renderRevision
+
+    store.pushUndoSnapshot()
+    store.updateShape(shapeId, { x: 25 }, { recordUndo: false, refreshPreview: false })
+    store.updateShape(shapeId, { x: 40 }, { recordUndo: false, refreshPreview: false })
+
+    expect(store.placedShapes[0]!.x).toBe(40)
+    expect(store.renderRevision).toBe(revisionBeforeDrag)
+
+    store.requestPreviewRefresh()
+    expect(store.renderRevision).toBe(revisionBeforeDrag + 1)
+    expect(store.undo()).toBe(true)
+    expect(store.placedShapes[0]!.x).toBe(10)
+  })
+
+  it('keeps continuous text-box movement and resizing off the Canvas revision path', () => {
+    const store = useWorkspaceStore()
+    store.addTextBox(10, 20, 200, 30)
+    const textBoxId = store.textBoxes[0]!.id
+    const revisionBeforeDrag = store.renderRevision
+
+    store.pushUndoSnapshot()
+    store.updateTextBox(textBoxId, { x: 25.25, y: 35.5 }, { recordUndo: false, refreshPreview: false })
+    store.updateTextBox(textBoxId, { x: 30.75, width: 240.25 }, { recordUndo: false, refreshPreview: false })
+
+    expect(store.textBoxes[0]).toMatchObject({ x: 30.75, y: 35.5, width: 240.25 })
+    expect(store.renderRevision).toBe(revisionBeforeDrag)
+    expect(store.undo()).toBe(true)
+    expect(store.textBoxes[0]).toMatchObject({ x: 10, y: 20, width: 200 })
+  })
+
   it('waits to redraw decoration image changes until settings are applied', async () => {
     const store = useWorkspaceStore()
 

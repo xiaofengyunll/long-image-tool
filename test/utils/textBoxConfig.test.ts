@@ -129,6 +129,24 @@ describe('textBoxConfig coordinate conversion', () => {
       width: 20,
       height: 5,
     })
+
+    const spanningPayload = textBoxToTemplateConfigPayload(
+      textBox({ x: 20, y: currentLayout.header!.rect.height - 6, width: 40, height: 18 }),
+      currentLayout,
+    )
+    expect(spanningPayload).toMatchObject({
+      coordinateSpace: 'header',
+      x: 10,
+      y: 47,
+      width: 20,
+      height: 9,
+    })
+
+    const crossingIntoModules = textBoxToTemplateConfigPayload(
+      textBox({ x: 20, y: currentLayout.headerModuleSpacer!.y + 20, width: 40, height: 20 }),
+      currentLayout,
+    )
+    expect(crossingIntoModules).toBeNull()
   })
 
   it('keeps text boxes outside template images in canvas coordinates', () => {

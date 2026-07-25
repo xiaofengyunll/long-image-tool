@@ -144,6 +144,7 @@ describe('computeLongImageLayout', () => {
     expect(layout.headerTransitionRect).toMatchObject({ x: 0, width: 244 })
     expect(layout.headerTransitionRect?.y).toBeCloseTo(41)
     expect(layout.headerTransitionRect?.height).toBe(20)
+    expect(layout.headerTransitionTarget).toBe('module')
     expect(layout.modules[0].rect.y).toBe(68)
     expect(layout.footerTransitionRect?.y).toBe(layout.modules[0].rect.y + layout.modules[0].rect.height + 9 + 3)
     expect(layout.footer?.rect.y).toBe(layout.footerTransitionRect!.y + 30)
@@ -162,7 +163,7 @@ describe('computeLongImageLayout', () => {
     expect(tallHeaderLayout.modules[0].rect.y).toBe(1007)
   })
 
-  it('inserts a reusable header-to-module spacer only when header, modules, and positive height exist', () => {
+  it('inserts a reusable header spacer whenever a header and positive height exist', () => {
     const settings = layoutSettings()
     settings.headerModuleSpacerHeight = 40
 
@@ -175,11 +176,36 @@ describe('computeLongImageLayout', () => {
     })
 
     expect(layout.headerModuleSpacer).toEqual({ x: 0, y: 61, width: 244, height: 40 })
+    expect(layout.headerTransitionTarget).toBe('headerModuleSpacer')
+    expect(layout.headerTransitionRect!.y + layout.headerTransitionRect!.height).toBe(layout.headerModuleSpacer.y)
     expect(layout.modules[0].rect.y).toBe(61 + 40 + 7)
     expect(layout.templateExportRegions).toEqual([
-      { type: 'header', coordinateSpace: 'header', rect: layout.header!.rect },
-      { type: 'headerModuleSpacer', coordinateSpace: 'header', rect: layout.headerModuleSpacer },
+      { type: 'header', coordinateSpace: 'header', rect: { x: 0, y: 0, width: 244, height: 101 } },
     ])
+
+    const withoutActivityImages = computeLongImageLayout({
+      settings,
+      headerImage: template('header.png', 244, 61),
+      footerImage: null,
+      decorationImage: null,
+      modules: [],
+    })
+    expect(withoutActivityImages.headerModuleSpacer).toEqual({ x: 0, y: 61, width: 244, height: 40 })
+    expect(withoutActivityImages.headerTransitionTarget).toBe('headerModuleSpacer')
+    expect(withoutActivityImages.height).toBe(101)
+    expect(withoutActivityImages.templateExportRegions).toEqual([
+      { type: 'header', coordinateSpace: 'header', rect: { x: 0, y: 0, width: 244, height: 101 } },
+    ])
+
+    const withoutHeader = computeLongImageLayout({
+      settings,
+      headerImage: null,
+      footerImage: null,
+      decorationImage: null,
+      modules: [],
+    })
+    expect(withoutHeader.headerModuleSpacer).toBeNull()
+    expect(withoutHeader.height).toBe(0)
 
     settings.headerModuleSpacerHeight = 0
     const legacy = computeLongImageLayout({
@@ -190,6 +216,7 @@ describe('computeLongImageLayout', () => {
       modules: [moduleItem('模块A', [])],
     })
     expect(legacy.headerModuleSpacer).toBeNull()
+    expect(legacy.headerTransitionTarget).toBe('module')
     expect(legacy.modules[0].rect.y).toBe(68)
   })
 

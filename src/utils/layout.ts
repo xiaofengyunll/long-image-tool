@@ -58,7 +58,7 @@ export function computeLongImageLayout({
   const width = computeCanvasWidth(settings)
   const header = computeTemplateLayout('header', headerImage, width, 0)
   const hasModules = modules.length > 0
-  const spacerHeight = header && hasModules ? normalizeNumber(settings.headerModuleSpacerHeight) : 0
+  const spacerHeight = header ? normalizeNumber(settings.headerModuleSpacerHeight) : 0
   const headerModuleSpacer =
     header && spacerHeight > 0
       ? {
@@ -73,6 +73,9 @@ export function computeLongImageLayout({
     settings.headerTransitionEnabled,
     settings.headerTransitionHeight,
   )
+  const headerTransitionTarget = headerTransitionRect
+    ? resolveHeaderTransitionTarget(headerModuleSpacer, hasModules)
+    : null
   const bodyStartY =
     (header?.rect.height ?? 0) +
     spacerHeight +
@@ -123,6 +126,7 @@ export function computeLongImageLayout({
     },
     header,
     headerTransitionRect,
+    headerTransitionTarget,
     headerModuleSpacer,
     footer,
     footerAreaRect,
@@ -147,16 +151,19 @@ function computeTemplateExportRegions(
 ): TemplateExportRegion[] {
   const regions: TemplateExportRegion[] = []
   if (header) {
+    const headerExportRect = headerModuleSpacer
+      ? {
+          x: Math.min(header.rect.x, headerModuleSpacer.x),
+          y: Math.min(header.rect.y, headerModuleSpacer.y),
+          width: Math.max(header.rect.x + header.rect.width, headerModuleSpacer.x + headerModuleSpacer.width) -
+            Math.min(header.rect.x, headerModuleSpacer.x),
+          height: Math.max(header.rect.y + header.rect.height, headerModuleSpacer.y + headerModuleSpacer.height) -
+            Math.min(header.rect.y, headerModuleSpacer.y),
+        }
+      : header.rect
     regions.push({
       type: 'header',
-      rect: header.rect,
-      coordinateSpace: 'header',
-    })
-  }
-  if (headerModuleSpacer) {
-    regions.push({
-      type: 'headerModuleSpacer',
-      rect: headerModuleSpacer,
+      rect: headerExportRect,
       coordinateSpace: 'header',
     })
   }
@@ -169,6 +176,14 @@ function computeTemplateExportRegions(
     })
   }
   return regions
+}
+
+function resolveHeaderTransitionTarget(headerModuleSpacer: LayoutRect | null, hasModules: boolean) {
+  if (headerModuleSpacer) {
+    return 'headerModuleSpacer' as const
+  }
+
+  return hasModules ? 'module' as const : 'headerOnly' as const
 }
 
 function computeHeaderBlendRect(

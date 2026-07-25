@@ -1,7 +1,6 @@
 import type { TextBox } from '../types/textBox'
-import type { ConfigTextBoxPayload, LongImageLayout, LayoutRect, TemplateExportRegion } from '../types/workspace'
-
-const CONTAINMENT_EPSILON = 0.001
+import type { ConfigTextBoxPayload, LongImageLayout, LayoutRect } from '../types/workspace'
+import { getContainingTemplateExportRegion } from './templateExportRegions'
 
 export function textBoxToConfigPayload(textBox: TextBox, layout: LongImageLayout): ConfigTextBoxPayload {
   const templatePayload = textBoxToTemplateConfigPayload(textBox, layout)
@@ -13,7 +12,7 @@ export function textBoxToConfigPayload(textBox: TextBox, layout: LongImageLayout
 }
 
 export function textBoxToTemplateConfigPayload(textBox: TextBox, layout: LongImageLayout): ConfigTextBoxPayload | null {
-  const region = getContainingTemplateExportRegion(textBox, layout)
+  const region = getContainingTemplateExportRegion(layout, textBox)
   if (!region) {
     return null
   }
@@ -115,26 +114,4 @@ function toCanvasPayload(textBox: TextBox): ConfigTextBoxPayload {
     height: textBox.height,
     style: textBox.style,
   }
-}
-
-function getContainingTemplateExportRegion(textBox: TextBox, layout: LongImageLayout): TemplateExportRegion | null {
-  return layout.templateExportRegions.find((region) => containsTextBox(region.rect, textBox)) ?? null
-}
-
-function containsTextBox(container: LayoutRect, textBox: TextBox) {
-  return containsRect(container, {
-    x: textBox.x,
-    y: textBox.y,
-    width: textBox.width,
-    height: textBox.height,
-  })
-}
-
-function containsRect(container: LayoutRect, child: LayoutRect) {
-  return (
-    child.x >= container.x - CONTAINMENT_EPSILON &&
-    child.y >= container.y - CONTAINMENT_EPSILON &&
-    child.x + child.width <= container.x + container.width + CONTAINMENT_EPSILON &&
-    child.y + child.height <= container.y + container.height + CONTAINMENT_EPSILON
-  )
 }

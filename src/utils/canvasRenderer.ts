@@ -1,5 +1,6 @@
 import type { TextBox } from '../types/textBox'
 import type { PlacedShapeElement } from '../types/shape'
+import { traceShapeGeometry } from './shapeGeometry'
 import type { ImageLayout, LayoutRect, LongImageLayout, WorkspaceSettings } from '../types/workspace'
 import { quoteCanvasFontFamily, resolveTitleFontById, type TitleFontResolution } from './fontRuntime'
 import { DEFAULT_TITLE_FONT } from './settings'
@@ -74,8 +75,9 @@ export async function renderLongImageToCanvas(
   if (layout.header) {
     const image = await loadCanvasImage(layout.header.image.objectUrl, options.signal)
     drawImage(context, image, layout.header.rect)
-    if (layout.headerTransitionRect) {
-      blendHeaderBottom(context, layout.headerTransitionRect, settings.backgroundColor, pixelRatio)
+    const headerTransitionDrawRect = getHeaderTransitionDrawRect(layout)
+    if (headerTransitionDrawRect) {
+      blendHeaderBottom(context, headerTransitionDrawRect, settings.backgroundColor, pixelRatio)
     }
   }
   options.onProgress?.(18, '正在绘制头部模板')
@@ -178,7 +180,7 @@ export function drawPlacedShape(context: CanvasRenderingContext2D, shape: Placed
   context.lineJoin = 'round'
   context.lineCap = 'round'
 
-  buildShapePath(context, shape, width, height)
+  traceShapeGeometry(context, shape)
 
   if (shape.kind !== 'line') {
     context.fill()
@@ -189,56 +191,8 @@ export function drawPlacedShape(context: CanvasRenderingContext2D, shape: Placed
   context.restore()
 }
 
-function buildShapePath(
-  context: CanvasRenderingContext2D,
-  shape: PlacedShapeElement,
-  width: number,
-  height: number,
-) {
-  context.beginPath()
-  switch (shape.kind) {
-    case 'roundedRect':
-      roundedRect(context, { x: 0, y: 0, width, height }, shape.radius)
-      break
-    case 'ellipse':
-      context.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, Math.PI * 2)
-      break
-    case 'triangle':
-      context.moveTo(width / 2, 0)
-      context.lineTo(width, height)
-      context.lineTo(0, height)
-      context.closePath()
-      break
-    case 'line':
-      context.moveTo(0, height / 2)
-      context.lineTo(width, height / 2)
-      break
-    case 'beveledRect':
-      beveledRect(context, { x: 0, y: 0, width, height }, shape.bevel)
-      break
-    case 'rect':
-    default:
-      context.rect(0, 0, width, height)
-      break
-  }
-}
-
-function beveledRect(context: CanvasRenderingContext2D, rect: LayoutRect, bevel: number) {
-  const distance = Math.max(0, Math.min(bevel, rect.width / 2, rect.height / 2))
-  if (distance <= 0) {
-    context.rect(rect.x, rect.y, rect.width, rect.height)
-    return
-  }
-
-  context.moveTo(rect.x + distance, rect.y)
-  context.lineTo(rect.x + rect.width - distance, rect.y)
-  context.lineTo(rect.x + rect.width, rect.y + distance)
-  context.lineTo(rect.x + rect.width, rect.y + rect.height - distance)
-  context.lineTo(rect.x + rect.width - distance, rect.y + rect.height)
-  context.lineTo(rect.x + distance, rect.y + rect.height)
-  context.lineTo(rect.x, rect.y + rect.height - distance)
-  context.lineTo(rect.x, rect.y + distance)
-  context.closePath()
+export function getHeaderTransitionDrawRect(layout: LongImageLayout): LayoutRect | null {
+  return layout.headerTransitionRect && layout.headerTransitionTarget ? layout.headerTransitionRect : null
 }
 
 export function clearCanvasImageCache() {

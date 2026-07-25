@@ -1,5 +1,5 @@
 import type { TextBox, TextBoxStyle } from './textBox'
-import type { PlacedShapeElement, PlacedShapeKind } from './shape'
+import type { PlacedShapeElement, PlacedShapeKind, ShapeCornerStyle } from './shape'
 
 export interface EdgeSpacing {
   top: number
@@ -237,6 +237,8 @@ export interface ModuleLayout {
   rows: ImageRowLayout[]
 }
 
+export type HeaderTransitionTarget = 'headerModuleSpacer' | 'module' | 'headerOnly'
+
 export interface LongImageLayout {
   width: number
   height: number
@@ -244,6 +246,7 @@ export interface LongImageLayout {
   bodyRect: LayoutRect
   header: TemplateImageLayout | null
   headerTransitionRect: LayoutRect | null
+  headerTransitionTarget: HeaderTransitionTarget | null
   headerModuleSpacer: LayoutRect | null
   footer: TemplateImageLayout | null
   footerAreaRect: LayoutRect | null
@@ -294,8 +297,9 @@ export interface ConfigShapePayload {
   fillColor: string
   strokeColor: string
   strokeWidth: number
-  radius: number
-  bevel: number
+  cornerStyle: ShapeCornerStyle
+  cornerSize: number
+  parallelogramOffset: number
 }
 
 export interface WorkspaceConfigFile {

@@ -55,6 +55,7 @@ function layout(width: number, height: number, sourceWidth = width, sourceHeight
       scale: width / sourceWidth,
     },
     headerTransitionRect: null,
+    headerTransitionTarget: null,
     footer: null,
     footerTransitionRect: null,
     modules: [],
