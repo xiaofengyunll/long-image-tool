@@ -29,6 +29,7 @@ export const DEFAULT_TITLE_FONT = BUILT_IN_TITLE_FONTS[0]
 export const DEFAULT_TITLE_FONT_ID = DEFAULT_TITLE_FONT.id
 export const DEFAULT_TITLE_FONT_NAME = DEFAULT_TITLE_FONT.name
 export const DEFAULT_JPEG_QUALITY = 1
+export const DEFAULT_IMAGE_HEIGHT = 320
 
 const MODULE_BORDER_STYLES: ModuleBorderStyle[] = ['solid', 'dashed', 'dotted', 'none']
 const EXPORT_SCALE_MODES: ExportScaleMode[] = ['auto', 'original', 'compressed', 'custom']
@@ -84,18 +85,20 @@ export const createDefaultSettings = (): WorkspaceSettings => ({
   titleRadius: 8,
   columns: 2,
   imageWidth: 320,
+  imageHeight: DEFAULT_IMAGE_HEIGHT,
   imageGap: 8,
   imageRadius: 6,
   imageBorderEnabled: false,
   imageBorderColor: '#d9e3ee',
   imageBorderWidth: 1,
   imageBorderStyle: 'solid',
-  rowCropRatios: [],
   exportFormat: 'jpg',
   exportFileName: 'activity-long-image',
   configExportFileName: 'long-image-config',
   exportScaleMode: 'auto',
   exportPixelRatio: 1,
+  exportWidthEnabled: false,
+  exportWidth: 750,
   jpegQuality: DEFAULT_JPEG_QUALITY,
   targetFileSizeEnabled: true,
   targetFileSizeMb: 20,
@@ -140,18 +143,20 @@ export const cloneSettings = (settings: WorkspaceSettings): WorkspaceSettings =>
   titleRadius: settings.titleRadius,
   columns: settings.columns,
   imageWidth: settings.imageWidth,
+  imageHeight: settings.imageHeight,
   imageGap: settings.imageGap,
   imageRadius: settings.imageRadius,
   imageBorderEnabled: settings.imageBorderEnabled,
   imageBorderColor: settings.imageBorderColor,
   imageBorderWidth: settings.imageBorderWidth,
   imageBorderStyle: settings.imageBorderStyle,
-  rowCropRatios: settings.rowCropRatios.map((rule) => ({ ...rule })),
   exportFormat: settings.exportFormat,
   exportFileName: settings.exportFileName,
   configExportFileName: settings.configExportFileName,
   exportScaleMode: settings.exportScaleMode,
   exportPixelRatio: settings.exportPixelRatio,
+  exportWidthEnabled: settings.exportWidthEnabled,
+  exportWidth: settings.exportWidth,
   jpegQuality: settings.jpegQuality,
   targetFileSizeEnabled: settings.targetFileSizeEnabled,
   targetFileSizeMb: settings.targetFileSizeMb,
@@ -203,18 +208,20 @@ export function areSettingsEqual(first: WorkspaceSettings, second: WorkspaceSett
     first.titleRadius === second.titleRadius &&
     first.columns === second.columns &&
     first.imageWidth === second.imageWidth &&
+    first.imageHeight === second.imageHeight &&
     first.imageGap === second.imageGap &&
     first.imageRadius === second.imageRadius &&
     first.imageBorderEnabled === second.imageBorderEnabled &&
     first.imageBorderColor === second.imageBorderColor &&
     first.imageBorderWidth === second.imageBorderWidth &&
     first.imageBorderStyle === second.imageBorderStyle &&
-    areRowCropRatiosEqual(first.rowCropRatios, second.rowCropRatios) &&
     first.exportFormat === second.exportFormat &&
     first.exportFileName === second.exportFileName &&
     first.configExportFileName === second.configExportFileName &&
     first.exportScaleMode === second.exportScaleMode &&
     first.exportPixelRatio === second.exportPixelRatio &&
+    first.exportWidthEnabled === second.exportWidthEnabled &&
+    first.exportWidth === second.exportWidth &&
     first.jpegQuality === second.jpegQuality &&
     first.targetFileSizeEnabled === second.targetFileSizeEnabled &&
     first.targetFileSizeMb === second.targetFileSizeMb &&
@@ -260,13 +267,13 @@ export function areRenderSettingsEqual(first: WorkspaceSettings, second: Workspa
     first.titleRadius === second.titleRadius &&
     first.columns === second.columns &&
     first.imageWidth === second.imageWidth &&
+    first.imageHeight === second.imageHeight &&
     first.imageGap === second.imageGap &&
     first.imageRadius === second.imageRadius &&
     first.imageBorderEnabled === second.imageBorderEnabled &&
     first.imageBorderColor === second.imageBorderColor &&
     first.imageBorderWidth === second.imageBorderWidth &&
     first.imageBorderStyle === second.imageBorderStyle &&
-    areRowCropRatiosEqual(first.rowCropRatios, second.rowCropRatios) &&
     first.headerTransitionEnabled === second.headerTransitionEnabled &&
     first.headerTransitionHeight === second.headerTransitionHeight &&
     first.footerTransitionEnabled === second.footerTransitionEnabled &&
@@ -286,7 +293,12 @@ export function areModuleDraftsEqual(firstModules: ModuleItem[], secondModules: 
       Boolean(secondModule) &&
       firstModule.id === secondModule.id &&
       firstModule.order === secondModule.order &&
-      firstModule.title === secondModule.title
+      firstModule.title === secondModule.title &&
+      firstModule.images.length === secondModule.images.length &&
+      firstModule.images.every((image, imageIndex) => {
+        const secondImage = secondModule.images[imageIndex]
+        return Boolean(secondImage) && image.id === secondImage.id && image.order === secondImage.order
+      })
     )
   })
 }
@@ -331,18 +343,20 @@ export function normalizeImportedSettings(importedSettings: ImportedWorkspaceSet
     titleRadius: nonNegativeNumberOrDefault(importedSettings.titleRadius, defaults.titleRadius),
     columns: Math.max(1, Math.floor(nonNegativeNumberOrDefault(importedSettings.columns, defaults.columns))),
     imageWidth: nonNegativeNumberOrDefault(importedSettings.imageWidth, defaults.imageWidth),
+    imageHeight: positiveIntegerOrDefault(importedSettings.imageHeight, defaults.imageHeight),
     imageGap: nonNegativeNumberOrDefault(importedSettings.imageGap, defaults.imageGap),
     imageRadius: nonNegativeNumberOrDefault(importedSettings.imageRadius, defaults.imageRadius),
     imageBorderEnabled: importedSettings.imageBorderEnabled === true,
     imageBorderColor: stringOrDefault(importedSettings.imageBorderColor, defaults.imageBorderColor),
     imageBorderWidth: nonNegativeNumberOrDefault(importedSettings.imageBorderWidth, defaults.imageBorderWidth),
     imageBorderStyle: normalizeModuleBorderStyle(importedSettings.imageBorderStyle, defaults.imageBorderStyle),
-    rowCropRatios: normalizeRowCropRatios(importedSettings.rowCropRatios),
     exportFormat: importedSettings.exportFormat === 'png' ? 'png' : 'jpg',
     exportFileName: stringOrDefault(importedSettings.exportFileName, defaults.exportFileName),
     configExportFileName: stringOrDefault(importedSettings.configExportFileName, defaults.configExportFileName),
     exportScaleMode: normalizeExportScaleMode(importedSettings.exportScaleMode, defaults.exportScaleMode),
     exportPixelRatio: numberInRangeOrDefault(importedSettings.exportPixelRatio, 0.5, 4, defaults.exportPixelRatio),
+    exportWidthEnabled: importedSettings.exportWidthEnabled === true,
+    exportWidth: integerInRangeOrDefault(importedSettings.exportWidth, 100, 10_000, defaults.exportWidth),
     jpegQuality: numberInRangeOrDefault(importedSettings.jpegQuality, 0.6, 1, defaults.jpegQuality),
     targetFileSizeEnabled: importedSettings.targetFileSizeEnabled === true,
     targetFileSizeMb: numberInRangeOrDefault(importedSettings.targetFileSizeMb, 1, 200, defaults.targetFileSizeMb),
@@ -384,17 +398,6 @@ function areSpacingsEqual(first: EdgeSpacing, second: EdgeSpacing) {
 function areStringArraysEqual(first: string[], second: string[]) {
   if (first.length !== second.length) return false
   return first.every((value, index) => value === second[index])
-}
-
-function areRowCropRatiosEqual(firstRules: RowCropRatioRule[], secondRules: RowCropRatioRule[]) {
-  if (firstRules.length !== secondRules.length) {
-    return false
-  }
-
-  return firstRules.every((firstRule, index) => {
-    const secondRule = secondRules[index]
-    return Boolean(secondRule) && firstRule.row === secondRule.row && firstRule.ratio === secondRule.ratio
-  })
 }
 
 function normalizeSpacing(spacing: Partial<EdgeSpacing> | null | undefined, defaults: EdgeSpacing) {
@@ -526,6 +529,14 @@ function nonNegativeNumberOrDefault(value: unknown, defaultValue: number) {
 
 function numberInRangeOrDefault(value: unknown, minimum: number, maximum: number, defaultValue: number) {
   return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum ? value : defaultValue
+}
+
+function integerInRangeOrDefault(value: unknown, minimum: number, maximum: number, defaultValue: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum ? Math.round(value) : defaultValue
+}
+
+function positiveIntegerOrDefault(value: unknown, defaultValue: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.round(value) : defaultValue
 }
 
 function trimmedString(value: unknown) {

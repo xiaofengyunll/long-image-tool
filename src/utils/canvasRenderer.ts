@@ -136,17 +136,14 @@ export async function renderLongImageToCanvas(
     const image = await loadCanvasImage(layout.footer.image.objectUrl, options.signal)
     drawImage(context, image, layout.footer.rect)
     if (layout.footerTransitionRect) {
-      if (settings.footerBackgroundColor) {
-        drawBodyTransition(
-          context,
-          layout.footerTransitionRect,
-          'footer',
-          settings.footerBackgroundColor,
-          settings.backgroundColor,
-        )
-      } else {
-        drawTemplateEdgeTransition(context, image, layout.footerTransitionRect, 'footer', settings.backgroundColor)
-      }
+      const footerEdgeColor = settings.footerBackgroundColor || settings.backgroundColor
+      drawBodyTransition(
+        context,
+        layout.footerTransitionRect,
+        'footer',
+        footerEdgeColor,
+        settings.backgroundColor,
+      )
     }
   }
 
@@ -596,7 +593,7 @@ export function createEdgeExtensionPixels(
         type === 'header'
           ? (normalY - offset) / Math.max(1, fadeHeight - 1 - offset)
           : normalY * fadeScale
-      const directionT = type === 'header' ? rawT : 1 - rawT
+      const directionT = rawT
       const blend = isIntrusion ? 0 : smoothStep(directionT)
       const source = sampleDiffusedEdgeTexture(
         edgeData,
@@ -665,6 +662,31 @@ export function drawBodyTransition(
   context.restore()
 }
 
+function sampleTemplateEdgeColor(image: CanvasImageSource, type: 'header' | 'footer', targetWidth: number) {
+  const edgeLayer = extractTemplateEdgeLayer(image, type, Math.max(1, Math.ceil(targetWidth)))
+  const edgeContext = edgeLayer?.getContext('2d')
+  if (!edgeLayer || !edgeContext) return null
+
+  try {
+    const data = edgeContext.getImageData(0, 0, edgeLayer.width, edgeLayer.height).data
+    let red = 0
+    let green = 0
+    let blue = 0
+    let weight = 0
+    for (let index = 0; index < data.length; index += 4) {
+      const alpha = (data[index + 3] ?? 0) / 255
+      if (alpha <= 0) continue
+      red += (data[index] ?? 0) * alpha
+      green += (data[index + 1] ?? 0) * alpha
+      blue += (data[index + 2] ?? 0) * alpha
+      weight += alpha
+    }
+    if (weight <= 0) return null
+    return `rgb(${Math.round(red / weight)}, ${Math.round(green / weight)}, ${Math.round(blue / weight)})`
+  } catch {
+    return null
+  }
+}
 function normalizeNonNegativeNumber(value: number) {
   return Number.isFinite(value) ? Math.max(0, value) : 0
 }

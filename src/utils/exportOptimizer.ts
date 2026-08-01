@@ -12,7 +12,7 @@ export interface ExportOptimizationProgress {
 export type ExportOptimizationStopReason =
   | 'target-disabled'
   | 'within-tolerance'
-  | 'initial-below-target'
+  | 'maximum-pixel-ratio'
   | 'minimum-pixel-ratio'
   | 'max-attempts'
 
@@ -39,6 +39,7 @@ export interface OptimizeCanvasExportOptions {
   targetFileSizeBytes: number
   minJpegQuality?: number
   minPixelRatio?: number
+  maxPixelRatio?: number
   maxAttempts?: number
   signal?: AbortSignal
   onProgress?: (progress: ExportOptimizationProgress) => void
@@ -59,8 +60,14 @@ interface ExportCandidate {
 const TARGET_LOWER_RATIO = 0.8
 const TARGET_UPPER_RATIO = 1.1
 const PIXEL_RATIO_SAFETY_FACTOR = 0.95
+const PIXEL_RATIO_INCREASE_FACTOR = 1.06
 
 export function resolveExportPixelRatio(layout: LongImageLayout, settings: WorkspaceSettings) {
+  if (settings.exportWidthEnabled && settings.exportWidth > 0 && layout.width > 0) {
+    const widthRatio = settings.exportWidth / layout.width
+    return roundPixelRatio(widthRatio)
+  }
+
   const highQualityRatio = resolveHighQualityExportPixelRatio(layout)
 
   if (settings.exportScaleMode === 'original') {
@@ -78,16 +85,17 @@ export function resolveExportPixelRatio(layout: LongImageLayout, settings: Works
   return highQualityRatio
 }
 
+
 export async function optimizeCanvasExport(options: OptimizeCanvasExportOptions): Promise<ExportOptimizationResult> {
   const encodeCandidate = options.encodeCandidate ?? encodeCanvasToBlob
   const releaseCandidate = options.releaseCandidate ?? releaseCanvas
-  const maxAttempts = normalizeInteger(options.maxAttempts, 1, 10, 5)
-  const minPixelRatio = normalizeNumber(options.minPixelRatio, 0.1, options.initialPixelRatio, 0.5)
+  const maxAttempts = normalizeInteger(options.maxAttempts, 1, 20, 5)
   const minJpegQuality = normalizeNumber(options.minJpegQuality, 0, 1, 0.6)
   const targetBytes = normalizePositiveNumber(options.targetFileSizeBytes)
   const targetEnabled = options.targetFileSizeEnabled && targetBytes > 0
-  let pixelRatio = normalizeNumber(options.initialPixelRatio, minPixelRatio, 4, 1)
-  let jpegQuality = normalizeNumber(options.jpegQuality, minJpegQuality, 1, 0.92)
+  const pixelRatio = normalizeNumber(options.initialPixelRatio, 0.1, Number.MAX_SAFE_INTEGER, 1)
+  const configuredJpegQuality = normalizeNumber(options.jpegQuality, minJpegQuality, 1, 0.92)
+  let jpegQuality = options.format === 'jpg' && targetEnabled ? 1 : configuredJpegQuality
   let qualityUpperBound = jpegQuality
   let qualityLowerBound = minJpegQuality
   let bestCandidate: ExportCandidate | null = null
@@ -133,10 +141,6 @@ export async function optimizeCanvasExport(options: OptimizeCanvasExportOptions)
       return toResult(candidate, targetBytes, true, 'within-tolerance')
     }
 
-    if (attempt === 1 && candidate.blob.size < targetBytes * TARGET_LOWER_RATIO) {
-      return toResult(candidate, targetBytes, false, 'initial-below-target')
-    }
-
     if (options.format === 'jpg' && candidate.blob.size > targetBytes * TARGET_UPPER_RATIO && jpegQuality > minJpegQuality) {
       qualityUpperBound = jpegQuality
       jpegQuality = roundQuality(Math.max(minJpegQuality, jpegQuality * (targetBytes / candidate.blob.size)))
@@ -156,17 +160,8 @@ export async function optimizeCanvasExport(options: OptimizeCanvasExportOptions)
       }
     }
 
-    const nextPixelRatio = estimateReducedPixelRatio(pixelRatio, targetBytes, candidate.blob.size, minPixelRatio)
-    if (nextPixelRatio >= pixelRatio || pixelRatio <= minPixelRatio) {
-      return toResult(bestCandidate, targetBytes, false, 'minimum-pixel-ratio')
-    }
-
-    pixelRatio = nextPixelRatio
-    if (options.format === 'jpg') {
-      jpegQuality = minJpegQuality
-      qualityUpperBound = minJpegQuality
-      qualityLowerBound = minJpegQuality
-    }
+    // 像素比已锁定，不再缩放；JPG 质量调整无法满足目标体积时返回最佳候选
+    break
   }
 
   if (!bestCandidate) {
@@ -194,6 +189,20 @@ export function estimateReducedPixelRatio(
   return roundPixelRatio(Math.max(minPixelRatio, Math.min(currentPixelRatio, estimatedRatio)))
 }
 
+export function estimateIncreasedPixelRatio(
+  currentPixelRatio: number,
+  targetBytes: number,
+  actualBytes: number,
+  maxPixelRatio = Number.MAX_SAFE_INTEGER,
+) {
+  if (targetBytes <= 0 || actualBytes <= 0 || actualBytes >= targetBytes) {
+    return currentPixelRatio
+  }
+
+  const estimatedRatio = currentPixelRatio * Math.sqrt(targetBytes / actualBytes) * PIXEL_RATIO_INCREASE_FACTOR
+  return roundPixelRatio(Math.min(maxPixelRatio, Math.max(currentPixelRatio, estimatedRatio)))
+}
+
 function chooseBetterCandidate(current: ExportCandidate | null, next: ExportCandidate, targetBytes: number | null) {
   if (!current || targetBytes === null) {
     return next
@@ -204,6 +213,7 @@ function chooseBetterCandidate(current: ExportCandidate | null, next: ExportCand
 
 function candidateScore(actualBytes: number, targetBytes: number) {
   const distance = Math.abs(actualBytes - targetBytes) / targetBytes
+  if (actualBytes < targetBytes * TARGET_LOWER_RATIO) return 20 + (targetBytes * TARGET_LOWER_RATIO - actualBytes) / (targetBytes * TARGET_LOWER_RATIO)
   return actualBytes > targetBytes * TARGET_UPPER_RATIO ? 10 + distance : distance
 }
 

@@ -47,6 +47,7 @@ function layoutSettings(): WorkspaceSettings {
   settings.modulePadding = { top: 5, right: 5, bottom: 5, left: 5 }
   settings.columns = 2
   settings.imageWidth = 100
+  settings.imageHeight = 100
   settings.imageGap = 10
   settings.titleHeight = 20
   settings.moduleGap = 30
@@ -73,36 +74,15 @@ describe('computeLongImageLayout', () => {
 
     expect(computeCanvasWidth(settings)).toBe(244)
     expect(layout.header?.rect).toEqual({ x: 0, y: 0, width: 244, height: 61 })
-    expect(layout.modules[0].rect).toEqual({ x: 10, y: 68, width: 224, height: 364 })
-    expect(layout.modules[0].contentRect).toEqual({ x: 17, y: 75, width: 210, height: 350 })
+    expect(layout.modules[0].rect).toEqual({ x: 10, y: 68, width: 224, height: 254 })
+    expect(layout.modules[0].contentRect).toEqual({ x: 17, y: 75, width: 210, height: 240 })
     expect(layout.modules[0].rows[0].rect).toEqual({ x: 17, y: 105, width: 210, height: 100 })
     expect(layout.modules[0].rows[1].isLastIncompleteRow).toBe(true)
     expect(layout.modules[0].rows[1].imageWidth).toBe(210)
-    expect(layout.footer?.rect).toEqual({ x: 10, y: 444, width: 214, height: 53.5 })
-    expect(layout.footerAreaRect).toEqual({ x: 0, y: 441, width: 244, height: 60.5 })
-    expect(layout.height).toBe(501.5)
+    expect(layout.footer?.rect).toEqual({ x: 10, y: 334, width: 214, height: 53.5 })
+    expect(layout.footerAreaRect).toEqual({ x: 0, y: 331, width: 244, height: 60.5 })
+    expect(layout.height).toBe(391.5)
     expect(layout.stats).toEqual({ moduleCount: 1, imageCount: 3, rowCount: 2 })
-  })
-
-  it('applies valid row crop ratios and ignores invalid rules', () => {
-    const settings = layoutSettings()
-    settings.rowCropRatios = [
-      { row: 1, ratio: 8 },
-      { row: 2, ratio: 0.5 },
-    ]
-
-    const layout = computeLongImageLayout({
-      settings,
-      headerImage: null,
-      footerImage: null,
-      decorationImage: null,
-      modules: [moduleItem('模块A', [image('1.png', 100, 100), image('2.png', 100, 100), image('3.png', 100, 300)])],
-    })
-
-    expect(layout.modules[0].rows[0].appliedCropRatio).toBeNull()
-    expect(layout.modules[0].rows[0].cropHeight).toBe(100)
-    expect(layout.modules[0].rows[1].appliedCropRatio).toBe(0.5)
-    expect(layout.modules[0].rows[1].cropHeight).toBe(105)
   })
 
   it('keeps empty modules and excessive footer padding inside safe layout bounds', () => {

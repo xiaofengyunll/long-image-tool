@@ -212,7 +212,7 @@ describe('body transitions', () => {
     expect(farResidualRatio).toBeLessThan(nearResidualRatio)
   })
 
-  it('draws header and footer body gradients in opposite directions', () => {
+  it('draws footer body gradients from background into the footer edge', () => {
     const header = mockContext()
     const footer = mockContext()
 
@@ -334,7 +334,7 @@ describe('body transitions', () => {
     }
   })
 
-  it('runs the edge extension in reverse for footer transitions', () => {
+  it('runs the edge extension in the same direction for footer transitions', () => {
     const atmosphereCanvas = createUniformAtmosphereCanvas(
       [
         { red: 90, green: 60, blue: 30, alpha: 255 },
@@ -352,9 +352,9 @@ describe('body transitions', () => {
       zeroOffsets(2),
     )
 
-    // Footer: top (y=0) is background, bottom (y=2) is atmosphere
-    expect(Array.from(pixels.slice(0, 4))).toEqual([0, 0, 0, 255])
-    expect(Array.from(pixels.slice(-4))).toEqual([90, 60, 30, 255])
+    // Footer uses the same direction as header: edge texture at top, background at bottom.
+    expect(Array.from(pixels.slice(0, 4))).toEqual([90, 60, 30, 255])
+    expect(Array.from(pixels.slice(-4))).toEqual([0, 0, 0, 255])
   })
 
   it('perturbs transition boundary per column so the fade does not start on a uniform horizontal line', () => {
@@ -484,9 +484,9 @@ describe('body transitions', () => {
     const pixel = (y: number) => Array.from(pixels.slice(y * 4, y * 4 + 4))
 
     // totalHeight = 4 + 2 = 6
-    // Normal zone (y=0..3): footer, background at top, atmosphere at bottom
-    expect(pixel(0)).toEqual([255, 255, 255, 255])  // pure background at top
-    expect(pixel(3)).toEqual([50, 100, 150, 255])   // atmosphere at normal zone end
+    // Normal zone (y=0..3): footer uses header direction, atmosphere at top, background at bottom.
+    expect(pixel(0)).toEqual([50, 100, 150, 255])
+    expect(pixel(3)).toEqual([255, 255, 255, 255])
     // Intrusion pixels remain opaque, avoiding a transparent transition band.
     expect(pixel(4)[3]).toBe(255)
     expect(pixel(5)[3]).toBe(255)

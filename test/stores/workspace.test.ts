@@ -375,4 +375,56 @@ describe('workspace render revision', () => {
     expect(store.errors).toEqual([])
     expect(store.progress.message).toBe('历史配置已导入，正在刷新预览')
   })
+  it('restores module image order when undoing image reorder', async () => {
+    const store = useWorkspaceStore()
+
+    await store.importAssetFolder([
+      assetFolderImageFile('image-1.png', 'assets/ModuleA/image-1.png'),
+      assetFolderImageFile('image-2.png', 'assets/ModuleA/image-2.png'),
+      assetFolderImageFile('image-3.png', 'assets/ModuleA/image-3.png'),
+    ])
+    const moduleId = store.modules[0]!.id
+
+    expect(store.modules[0]!.images.map((image) => image.name)).toEqual(['image-1.png', 'image-2.png', 'image-3.png'])
+    expect(store.reorderModuleImages(moduleId, 0, 2)).toBe(true)
+    expect(store.modules[0]!.images.map((image) => image.name)).toEqual(['image-2.png', 'image-3.png', 'image-1.png'])
+
+    expect(store.undo()).toBe(true)
+    expect(store.modules[0]!.images.map((image) => image.name)).toEqual(['image-1.png', 'image-2.png', 'image-3.png'])
+    expect(store.modules[0]!.images.map((image) => image.order)).toEqual([1, 2, 3])
+  })
+
+  it('restores deleted module images when undoing image removal', async () => {
+    const store = useWorkspaceStore()
+
+    await store.importAssetFolder([
+      assetFolderImageFile('image-1.png', 'assets/ModuleA/image-1.png'),
+      assetFolderImageFile('image-2.png', 'assets/ModuleA/image-2.png'),
+    ])
+    const moduleId = store.modules[0]!.id
+    const removedImageId = store.modules[0]!.images[0]!.id
+
+    expect(store.removeModuleImage(moduleId, removedImageId)).toBe(true)
+    expect(store.modules[0]!.images.map((image) => image.name)).toEqual(['image-2.png'])
+
+    expect(store.undo()).toBe(true)
+    expect(store.modules[0]!.images.map((image) => image.name)).toEqual(['image-1.png', 'image-2.png'])
+    expect(store.modules[0]!.images.map((image) => image.order)).toEqual([1, 2])
+  })
+  it('adds and removes modules with undo support', () => {
+    const store = useWorkspaceStore()
+
+    const moduleId = store.addModule('Custom Module')
+    expect(store.modules).toHaveLength(1)
+    expect(store.modules[0]).toMatchObject({ id: moduleId, order: 1, title: 'Custom Module', sourceName: 'Custom Module', images: [] })
+    expect(store.moduleCount).toBe(1)
+
+    expect(store.removeModule(moduleId)).toBe(true)
+    expect(store.modules).toHaveLength(0)
+    expect(store.moduleCount).toBe(0)
+
+    expect(store.undo()).toBe(true)
+    expect(store.modules).toHaveLength(1)
+    expect(store.modules[0]).toMatchObject({ id: moduleId, order: 1, title: 'Custom Module' })
+  })
 })

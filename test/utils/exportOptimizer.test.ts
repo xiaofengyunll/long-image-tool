@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LongImageLayout } from '../../src/types/workspace'
 import { createDefaultSettings } from '../../src/utils/settings'
 import {
+  estimateIncreasedPixelRatio,
   estimateReducedPixelRatio,
   isWithinTargetTolerance,
   optimizeCanvasExport,
@@ -41,6 +42,31 @@ describe('export target size optimizer', () => {
     expect(isWithinTargetTolerance(799, 1000)).toBe(false)
     expect(estimateReducedPixelRatio(2, 1000, 4000)).toBe(0.95)
     expect(estimateReducedPixelRatio(1, 1000, 10_000, 0.5)).toBe(0.5)
+    expect(estimateIncreasedPixelRatio(1, 20_000, 5_000, 4)).toBe(2.12)
+  })
+
+  it('resolves export width as pixel ratio when enabled', () => {
+    const settings = createDefaultSettings()
+    const simpleLayout = layout(734, 5262)
+
+    // Default: not enabled, uses auto mode (resolves to 1 for simple layout)
+    expect(resolveExportPixelRatio(simpleLayout, settings)).toBe(1)
+
+    // Enable fixed width
+    settings.exportWidthEnabled = true
+    settings.exportWidth = 1200
+    // 1200 / 734 ≈ 1.63
+    expect(resolveExportPixelRatio(simpleLayout, settings)).toBe(1.63)
+
+    // Fixed width smaller than layout
+    settings.exportWidth = 367
+    // 367 / 734 = 0.5
+    expect(resolveExportPixelRatio(simpleLayout, settings)).toBe(0.5)
+
+    // Fixed width overrides scale mode
+    settings.exportScaleMode = 'original'
+    settings.exportWidth = 1200
+    expect(resolveExportPixelRatio(simpleLayout, settings)).toBe(1.63)
   })
 
   it('resolves automatic, original, compressed, and custom export ratios', () => {
@@ -86,7 +112,31 @@ describe('export target size optimizer', () => {
     expect(releaseCandidate).toHaveBeenCalledWith(canvas)
   })
 
-  it('stops immediately when the initial candidate is within tolerance or already too small', async () => {
+  it('keeps target-size optimization on the fixed export width canvas', async () => {
+    const renderCandidate = vi.fn(async (pixelRatio: number) => candidateCanvas(1000 * pixelRatio, 2000 * pixelRatio))
+    const encodeCandidate = vi.fn().mockResolvedValue(blobWithSize(4000))
+
+    const result = await optimizeCanvasExport({
+      format: 'jpg',
+      layoutWidth: 1000,
+      layoutHeight: 2000,
+      initialPixelRatio: 2,
+      minPixelRatio: 2,
+      maxPixelRatio: 2,
+      jpegQuality: 0.9,
+      targetFileSizeEnabled: true,
+      targetFileSizeBytes: 1000,
+      renderCandidate,
+      encodeCandidate,
+      releaseCandidate: vi.fn(),
+    })
+
+    expect(renderCandidate).toHaveBeenCalledWith(2, undefined)
+    expect(encodeCandidate.mock.calls[0][0]).toMatchObject({ width: 2000, height: 4000 })
+    expect(result).toMatchObject({ width: 2000, height: 4000 })
+  })
+
+  it('stops immediately when the initial candidate is within tolerance', async () => {
     const renderCandidate = vi.fn().mockResolvedValue(candidateCanvas())
     const within = await optimizeCanvasExport({
       format: 'png',
@@ -99,20 +149,30 @@ describe('export target size optimizer', () => {
       renderCandidate,
       encodeCandidate: vi.fn().mockResolvedValue(blobWithSize(1050)),
     })
-    const small = await optimizeCanvasExport({
+
+    expect(within).toMatchObject({ withinTolerance: true, stopReason: 'within-tolerance', attempts: 1 })
+  })
+
+  it('increases pixel ratio when the candidate is far below the target size', async () => {
+    const ratios: number[] = []
+    const result = await optimizeCanvasExport({
       format: 'png',
       layoutWidth: 1000,
       layoutHeight: 2000,
       initialPixelRatio: 1,
       jpegQuality: 0.9,
       targetFileSizeEnabled: true,
-      targetFileSizeBytes: 1000,
-      renderCandidate,
-      encodeCandidate: vi.fn().mockResolvedValue(blobWithSize(500)),
+      targetFileSizeBytes: 20_000,
+      maxPixelRatio: 4,
+      renderCandidate: async (ratio) => {
+        ratios.push(ratio)
+        return candidateCanvas(Math.ceil(1000 * ratio), Math.ceil(2000 * ratio))
+      },
+      encodeCandidate: async () => blobWithSize(ratios.length === 1 ? 5_000 : 18_000),
     })
 
-    expect(within).toMatchObject({ withinTolerance: true, stopReason: 'within-tolerance', attempts: 1 })
-    expect(small).toMatchObject({ withinTolerance: false, stopReason: 'initial-below-target', attempts: 1 })
+    expect(ratios).toEqual([1, 1.89])
+    expect(result).toMatchObject({ withinTolerance: true, actualBytes: 18_000, pixelRatio: 1.89, attempts: 2 })
   })
 
   it('reduces JPG quality before lowering pixel ratio', async () => {
@@ -137,7 +197,7 @@ describe('export target size optimizer', () => {
       },
     })
 
-    expect(calls[0]).toEqual({ ratio: 2, quality: 0.9 })
+    expect(calls[0]).toEqual({ ratio: 2, quality: 1 })
     expect(calls[1]).toEqual({ ratio: 2, quality: 0.6 })
     expect(calls[2].ratio).toBeLessThan(2)
     expect(calls[2].quality).toBe(0.6)

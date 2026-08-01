@@ -93,18 +93,22 @@ export interface WorkspaceSettings extends TitleFontReference {
   titleRadius: number
   columns: number
   imageWidth: number
+  imageHeight: number
   imageGap: number
   imageRadius: number
   imageBorderEnabled: boolean
   imageBorderColor: string
   imageBorderWidth: number
   imageBorderStyle: ModuleBorderStyle
-  rowCropRatios: RowCropRatioRule[]
+  /** @deprecated Import compatibility only. Runtime layout ignores this field. */
+  rowCropRatios?: RowCropRatioRule[]
   exportFormat: 'png' | 'jpg'
   exportFileName: string
   configExportFileName: string
   exportScaleMode: ExportScaleMode
   exportPixelRatio: number
+  exportWidthEnabled: boolean
+  exportWidth: number
   jpegQuality: number
   targetFileSizeEnabled: boolean
   targetFileSizeMb: number
@@ -221,6 +225,7 @@ export interface ImageRowLayout {
   rowNumber: number
   rect: LayoutRect
   cropHeight: number
+  rowHeight: number
   imageWidth: number
   isLastIncompleteRow: boolean
   appliedCropRatio: number | null

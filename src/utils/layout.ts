@@ -399,14 +399,10 @@ function computeImageRows(
     const rowImageWidth = isLastIncompleteRow
       ? Math.max(0, (fullRowWidth - (rowImages.length - 1) * imageGap) / rowImages.length)
       : normalizeNumber(settings.imageWidth)
-    const rowWidth = rowImages.length * rowImageWidth + Math.max(0, rowImages.length - 1) * imageGap
-    const rowX = x + Math.max(0, (contentWidth - rowWidth) / 2)
-    const cropRatio = getRowCropRatio(settings.rowCropRatios, rowNumber)
-    const cropHeight =
-      cropRatio === null
-        ? Math.min(...rowImages.map((image) => scaleHeight(image.width, image.height, rowImageWidth)))
-        : rowImageWidth * cropRatio
-    const rowY = rows.length === 0 ? y : rows.at(-1)!.rect.y + rows.at(-1)!.rect.height + imageGap
+    const rowWidth = normalizeLayoutNumber(rowImages.length * rowImageWidth + Math.max(0, rowImages.length - 1) * imageGap)
+    const rowX = normalizeLayoutNumber(x + Math.max(0, (contentWidth - rowWidth) / 2))
+    const cropHeight = normalizeNumber(settings.imageHeight)
+    const rowY = normalizeLayoutNumber(rows.length === 0 ? y : rows.at(-1)!.rect.y + rows.at(-1)!.rect.height + imageGap)
 
     rows.push({
       rowNumber,
@@ -417,14 +413,15 @@ function computeImageRows(
         height: cropHeight,
       },
       cropHeight,
+      rowHeight: cropHeight,
       imageWidth: rowImageWidth,
       isLastIncompleteRow,
-      appliedCropRatio: cropRatio,
+      appliedCropRatio: null,
       images: rowImages.map((image, imageIndex) => {
         const rect = {
-          x: rowX + imageIndex * (rowImageWidth + imageGap),
+          x: normalizeLayoutNumber(rowX + imageIndex * (rowImageWidth + imageGap)),
           y: rowY,
-          width: rowImageWidth,
+          width: normalizeLayoutNumber(rowImageWidth),
           height: cropHeight,
         }
 
@@ -433,7 +430,7 @@ function computeImageRows(
         return {
           image,
           rect,
-          sourceRect: computeCenteredCropSourceRect(image, rect),
+          sourceRect: normalizeCropRect(computeCenteredCropSourceRect(image, rect)),
           displayScale: rowImageWidth / image.width,
           radius: normalizeNumber(settings.imageRadius),
           rowNumber,
@@ -473,6 +470,10 @@ function computeCenteredCropSourceRect(image: ImageItem, destinationRect: Layout
   }
 }
 
+function normalizeCropRect(rect: ImageCropRect): ImageCropRect {
+  return { x: normalizeLayoutNumber(rect.x), y: normalizeLayoutNumber(rect.y), width: normalizeLayoutNumber(rect.width), height: normalizeLayoutNumber(rect.height) }
+}
+
 function computeContainRect(image: TemplateImage | DecorationImage, container: LayoutRect): LayoutRect {
   if (image.width <= 0 || image.height <= 0 || container.width <= 0 || container.height <= 0) {
     return {
@@ -505,23 +506,8 @@ function insetRect(rect: LayoutRect): LayoutRect {
   }
 }
 
-function getRowCropRatio(rowCropRatios: WorkspaceSettings['rowCropRatios'], rowNumber: number) {
-  let value: number | null = null
-
-  for (const rule of rowCropRatios) {
-    if (rule.row === rowNumber && Number.isFinite(rule.ratio) && rule.ratio >= 0.1 && rule.ratio <= 3) {
-      value = rule.ratio
-    }
-  }
-
-  return value
-}
-
 function scaleHeight(sourceWidth: number, sourceHeight: number, targetWidth: number) {
-  if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0) {
-    return 0
-  }
-
+  if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0) return 0
   return (targetWidth / sourceWidth) * sourceHeight
 }
 
@@ -537,4 +523,10 @@ function getEffectiveModuleBorderWidth(settings: WorkspaceSettings) {
 
 function normalizeNumber(value: number) {
   return Number.isFinite(value) ? Math.max(0, value) : 0
+}
+
+export function normalizeLayoutNumber(value: number, precision = 6) {
+  if (!Number.isFinite(value)) return 0
+  const normalized = Number(value.toFixed(precision))
+  return Object.is(normalized, -0) ? 0 : normalized
 }

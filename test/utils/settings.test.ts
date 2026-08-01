@@ -13,14 +13,14 @@ import { BUILT_IN_TITLE_FONTS } from '../../src/types/workspace'
 describe('settings normalization', () => {
   it('clones nested settings without sharing mutable references', () => {
     const settings = createDefaultSettings()
-    settings.rowCropRatios = [{ row: 1, ratio: 0.75 }]
+    settings.moduleChamferCorners = ['topLeft', 'topRight']
 
     const cloned = cloneSettings(settings)
     cloned.padding.left = 99
-    cloned.rowCropRatios[0].ratio = 0.5
+    cloned.moduleChamferCorners.push('bottomLeft')
 
     expect(settings.padding.left).toBe(24)
-    expect(settings.rowCropRatios[0].ratio).toBe(0.75)
+    expect(settings.moduleChamferCorners).toEqual(['topLeft', 'topRight'])
   })
 
   it('fills missing legacy fields and falls back unsafe values', () => {
@@ -54,39 +54,13 @@ describe('settings normalization', () => {
     expect(normalized.moduleBorderStyle).toBe('solid')
     expect(normalized.titleFontId).toBe(DEFAULT_TITLE_FONT_ID)
     expect(normalized.titleFontName).toBe(DEFAULT_TITLE_FONT_NAME)
-    expect(normalized.rowCropRatios).toEqual([
-      { row: 1, ratio: 0.75 },
-      { row: 2, ratio: 3 },
-    ])
+    expect(normalized.imageHeight).toBe(320)
+    expect(normalized.rowCropRatios).toBeUndefined()
     expect(normalized.exportFormat).toBe('jpg')
     expect(normalized.jpegQuality).toBe(1)
     expect(normalized.exportPixelRatio).toBe(1)
     expect(normalized.targetFileSizeMb).toBe(20)
     expect(normalized.headerTransitionHeight).toBe(20)
-  })
-
-  it('converts object and array row crop formats with last duplicate taking precedence', () => {
-    expect(
-      normalizeImportedSettings({
-        rowCropRatios: {
-          2: 0.5,
-          1: 0.75,
-        },
-      }).rowCropRatios,
-    ).toEqual([
-      { row: 1, ratio: 0.75 },
-      { row: 2, ratio: 0.5 },
-    ])
-
-    expect(
-      normalizeImportedSettings({
-        rowCropRatios: [
-          { row: 1, ratio: 0.6 },
-          { row: 1, ratio: 0.8 },
-          { row: 0, ratio: 0.9 },
-        ],
-      }).rowCropRatios,
-    ).toEqual([{ row: 1, ratio: 0.8 }])
   })
 
   it('defines stable built-in font IDs and migrates legacy font family names', () => {
@@ -153,6 +127,8 @@ describe('settings normalization', () => {
       titleFontName: DEFAULT_TITLE_FONT_NAME,
       exportScaleMode: 'auto',
       exportPixelRatio: 1,
+      exportWidthEnabled: false,
+      exportWidth: 750,
       jpegQuality: 1,
       targetFileSizeEnabled: true,
       targetFileSizeMb: 20,
@@ -169,6 +145,11 @@ describe('settings normalization', () => {
     expect(areSettingsEqual(defaults, cloned)).toBe(true)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
 
+    cloned.exportFileName = 'custom-export-name'
+    expect(areSettingsEqual(defaults, cloned)).toBe(false)
+    expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
+
+    cloned.exportFileName = defaults.exportFileName
     cloned.targetFileSizeEnabled = false
     expect(areSettingsEqual(defaults, cloned)).toBe(false)
     expect(areRenderSettingsEqual(defaults, cloned)).toBe(true)
@@ -201,6 +182,14 @@ describe('settings normalization', () => {
     expect(normalizeImportedSettings({ footerImageScale: 0.05 }).footerImageScale).toBe(1)
     expect(normalizeImportedSettings({ footerImageScale: 5 }).footerImageScale).toBe(1)
     expect(normalizeImportedSettings({ footerImageScale: 10 }).footerImageScale).toBe(1)
+  })
+
+  it('normalizes out-of-range exportWidth to default', () => {
+    expect(normalizeImportedSettings({ exportWidthEnabled: true, exportWidth: 50 }).exportWidth).toBe(750)
+    expect(normalizeImportedSettings({ exportWidthEnabled: true, exportWidth: 0 }).exportWidth).toBe(750)
+    expect(normalizeImportedSettings({ exportWidthEnabled: true, exportWidth: 20000 }).exportWidth).toBe(750)
+    expect(normalizeImportedSettings({ exportWidthEnabled: true, exportWidth: 101 }).exportWidth).toBe(101)
+    expect(normalizeImportedSettings({ exportWidthEnabled: true, exportWidth: 9999 }).exportWidth).toBe(9999)
   })
 
   it('accepts valid footerImageScale values within range', () => {

@@ -8,7 +8,6 @@ import { measureTextBoxContentHeight, renderLongImageToCanvas } from '../utils/c
 import {
   optimizeCanvasExport,
   resolveExportPixelRatio,
-  type ExportOptimizationProgress,
 } from '../utils/exportOptimizer'
 import { selectDesktopImportFiles } from '../utils/desktopImportPicker'
 import { getSupportedArchiveFormatLabel, supportedArchiveAccept } from '../utils/fileImport'
@@ -34,7 +33,7 @@ import {
   type PsbTemplateLayerNameConfig,
   type PsbTemplateLayerRole,
 } from '../types/psb'
-import { BUILT_IN_TITLE_FONTS, type ImportSlot, type LocalTitleFontRecord, type LongImageLayout, type RowCropRatioRule } from '../types/workspace'
+import { BUILT_IN_TITLE_FONTS, type ImportSlot, type LocalTitleFontRecord, type LongImageLayout } from '../types/workspace'
 import { createDefaultTextBoxStyle, type TextBox } from '../types/textBox'
 import {
   getDefaultShapeSize,
@@ -423,8 +422,6 @@ export function createWorkspaceContext() {
 
   const targetFileSizeHelp = '该大小非精确值，实际导出图片大小会存在小幅度偏差'
   const activeExportScaleHelp = ref<string | null>(null)
-  const rowCropPanelOpen = ref(false)
-  const rowCropRuleCount = computed(() => settings.value.rowCropRatios.length)
   const previewScaleValue = ref(0.58)
   const previewScale = computed({
     get: () => previewScaleValue.value,
@@ -444,7 +441,6 @@ export function createWorkspaceContext() {
   const textBoxPointerOperation = ref<TextBoxPointerOperation | null>(null)
   const shapePointerOperation = ref<ShapePointerOperation | null>(null)
   const isExporting = ref(false)
-  const exportProgressDetail = ref<ExportOptimizationProgress | null>(null)
   const isConfigExporting = ref(false)
   const isSelectingImport = ref(false)
   const isAddFontDialogOpen = ref(false)
@@ -1864,7 +1860,6 @@ export function createWorkspaceContext() {
     exitShapeEditMode()
     textToolActive.value = false
     shapeToolActive.value = false
-    rowCropPanelOpen.value = false
     isPsbTemplateDialogOpen.value = false
     isPsbTemplateGenerating.value = false
     psbTemplateLayerNames.value = { ...DEFAULT_PSB_TEMPLATE_LAYER_NAME_CONFIG }
@@ -2001,58 +1996,6 @@ export function createWorkspaceContext() {
     }
   }
 
-  function addRowCropRatioRule() {
-    const usedRows = new Set(settings.value.rowCropRatios.map((rule) => rule.row))
-    let nextRow = 1
-    while (usedRows.has(nextRow)) {
-      nextRow += 1
-    }
-
-    settings.value.rowCropRatios = normalizeRowCropRatioRules([
-      ...settings.value.rowCropRatios,
-      {
-        row: nextRow,
-        ratio: 1,
-      },
-    ])
-    rowCropPanelOpen.value = true
-  }
-
-  function updateRowCropRatioRule(index: number, field: keyof RowCropRatioRule, value: number | undefined) {
-    if (!Number.isFinite(value)) {
-      return
-    }
-
-    const nextRules = settings.value.rowCropRatios.map((rule, ruleIndex) => {
-      if (ruleIndex !== index) {
-        return rule
-      }
-
-      return {
-        ...rule,
-        [field]: field === 'row' ? Math.max(1, Math.floor(Number(value))) : Math.max(0.1, Math.min(3, Number(value))),
-      }
-    })
-
-    settings.value.rowCropRatios = normalizeRowCropRatioRules(nextRules)
-  }
-
-  function removeRowCropRatioRule(index: number) {
-    settings.value.rowCropRatios = settings.value.rowCropRatios.filter((_, ruleIndex) => ruleIndex !== index)
-  }
-
-  function normalizeRowCropRatioRules(rules: RowCropRatioRule[]) {
-    const normalizedRules = new Map<number, number>()
-
-    for (const rule of rules) {
-      if (Number.isInteger(rule.row) && rule.row >= 1 && Number.isFinite(rule.ratio) && rule.ratio >= 0.1 && rule.ratio <= 3) {
-        normalizedRules.set(rule.row, rule.ratio)
-      }
-    }
-
-    return Array.from(normalizedRules, ([row, ratio]) => ({ row, ratio })).sort((first, second) => first.row - second.row)
-  }
-
   function toPsbLayerTree(layers: PsbLayerNode[]): PsbLayerTreeNode[] {
     return layers.map((layer) => ({
       ...layer,
@@ -2144,7 +2087,6 @@ export function createWorkspaceContext() {
       store.syncSettingsToApplied()
       await nextTick()
 
-      exportProgressDetail.value = null
       activeExportController.value?.abort()
       const exportController = new AbortController()
       activeExportController.value = exportController
@@ -2176,7 +2118,6 @@ export function createWorkspaceContext() {
         targetFileSizeBytes: exportSettings.targetFileSizeMb * 1024 * 1024,
         signal: exportController.signal,
         onProgress: (detail) => {
-          exportProgressDetail.value = detail
           const percent = 5 + Math.round(((detail.attempt - 1) / detail.maxAttempts) * 75)
           store.updateRenderProgress(percent, `${detail.message}，当前倍率 ${detail.pixelRatio}×`)
         },
@@ -2222,7 +2163,6 @@ export function createWorkspaceContext() {
     } finally {
       activeExportController.value = null
       isExporting.value = false
-      exportProgressDetail.value = null
     }
   }
 
@@ -2302,7 +2242,6 @@ export function createWorkspaceContext() {
     estimatedMegaPixels,
     exportConfigFile,
     exportLongImage,
-    exportProgressDetail,
     exportScaleModeOptions,
     fontEditorFileName,
     formatCornerRadius,
@@ -2364,11 +2303,8 @@ export function createWorkspaceContext() {
     psbTemplateMatchedCount,
     psbTemplateMatches,
     psbTopLayerCount,
-    removeRowCropRatioRule,
     resetWorkspace,
     selectShapeTool,
-    rowCropPanelOpen,
-    rowCropRuleCount,
     selectAddFontFile,
     selectPsbTemplateFile,
     selectWebAddFontFile,
@@ -2388,11 +2324,9 @@ export function createWorkspaceContext() {
     titleFontOptions,
     unavailableLocalTitleFontCount,
     useDesktopImportPicker,
-    updateRowCropRatioRule,
     updateEditingShape,
     updateEditingTextBox,
     useDesktopFontFilePicker,
-    addRowCropRatioRule,
     resetFontManagerDialog,
   }
 }

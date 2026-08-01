@@ -40,6 +40,7 @@ import type {
   ConfigTextBoxPayload,
   DecorationImage,
   ImportedFileSummary,
+  ImageItem,
   ImportSlot,
   ModuleItem,
   RenderProgress,
@@ -121,6 +122,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const moduleDecorationImage = ref<DecorationImage | null>(null)
   const appliedModuleDecorationImage = ref<DecorationImage | null>(null)
   const modules = ref<ModuleItem[]>([])
+  const imageRegistry = new Map<string, ImageItem>()
+  const moduleRegistry = new Map<string, ModuleItem>()
   const appliedModules = ref<ModuleItem[]>([])
   const assetStats = ref<AssetImportStats | null>(null)
   const errors = ref<string[]>([])
@@ -739,8 +742,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
 
       pushUndoSnapshot()
-      releaseModules()
+      releaseModules({ revokeObjectUrls: false })
       setAssetImportSummary(options.importSlot, options.importSummary)
+      registerModuleImages(result.modules)
       modules.value = result.modules
       appliedModules.value = cloneModules(result.modules)
       moduleCount.value = result.modules.length
@@ -797,11 +801,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  function releaseModules() {
-    for (const moduleItem of modules.value) {
-      for (const image of moduleItem.images) {
-        URL.revokeObjectURL(image.objectUrl)
+  function releaseModules(options: { revokeObjectUrls?: boolean } = {}) {
+    if (options.revokeObjectUrls !== false) {
+      const releasedUrls = new Set<string>()
+      for (const image of imageRegistry.values()) {
+        if (!releasedUrls.has(image.objectUrl)) {
+          URL.revokeObjectURL(image.objectUrl)
+          releasedUrls.add(image.objectUrl)
+        }
       }
+      imageRegistry.clear()
     }
     modules.value = []
     appliedModules.value = []
@@ -827,6 +836,121 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       count: 1,
       updatedAt: formatTime(),
     }
+  }
+
+  function normalizeImageOrders(images: ImageItem[]) {
+    return images.map((image, index) => ({ ...image, order: index + 1 }))
+  }
+
+  function registerModuleImages(nextModules: ModuleItem[]) {
+    for (const moduleItem of nextModules) {
+      moduleRegistry.set(moduleItem.id, moduleItem)
+      for (const image of moduleItem.images) imageRegistry.set(image.id, image)
+    }
+  }
+
+  function restoreModuleImages(imageIds: string[]) {
+    return normalizeImageOrders(imageIds.map((id) => imageRegistry.get(id)).filter((image): image is ImageItem => Boolean(image)))
+  }
+
+  function appendModuleImages(moduleId: string, images: ImageItem[]) {
+    const moduleItem = modules.value.find((item) => item.id === moduleId)
+    if (!moduleItem || images.length === 0) return false
+    pushUndoSnapshot()
+    for (const image of images) imageRegistry.set(image.id, image)
+    moduleItem.images = normalizeImageOrders([...moduleItem.images, ...images])
+    imageCount.value = modules.value.reduce((sum, item) => sum + item.images.length, 0)
+    return true
+  }
+
+  async function importImagesToModule(moduleId: string, files: FileList | File[] | null) {
+    if (!files?.length || !modules.value.some((item) => item.id === moduleId)) return { added: 0, errors: [] as string[] }
+    const added: ImageItem[] = []
+    const importErrors: string[] = []
+    for (const file of Array.from(files)) {
+      if (!isSupportedImageFile(file)) { importErrors.push(`${file.name} 不是支持的图片文件`); continue }
+      const objectUrl = URL.createObjectURL(file)
+      try {
+        const dimensions = await readImageDimensions(file, objectUrl)
+        added.push({ id: crypto.randomUUID(), order: 0, name: file.name, relativePath: file.name, file, objectUrl, width: dimensions.width, height: dimensions.height, size: file.size })
+      } catch (error) {
+        URL.revokeObjectURL(objectUrl)
+        importErrors.push(error instanceof Error ? error.message : `${file.name} 读取失败`)
+      }
+    }
+    if (!modules.value.some((item) => item.id === moduleId)) {
+      for (const image of added) URL.revokeObjectURL(image.objectUrl)
+      return { added: 0, errors: importErrors }
+    }
+    appendModuleImages(moduleId, added)
+    if (importErrors.length) errors.value = importErrors
+    return { added: added.length, errors: importErrors }
+  }
+
+  function removeModuleImage(moduleId: string, imageId: string) {
+    const moduleItem = modules.value.find((item) => item.id === moduleId)
+    const index = moduleItem?.images.findIndex((image) => image.id === imageId) ?? -1
+    if (!moduleItem || index < 0) return false
+    pushUndoSnapshot()
+    moduleItem.images = normalizeImageOrders(moduleItem.images.filter((image) => image.id !== imageId))
+    imageCount.value = modules.value.reduce((sum, item) => sum + item.images.length, 0)
+    return true
+  }
+
+  function reorderModuleImages(moduleId: string, fromIndex: number, toIndex: number) {
+    const moduleItem = modules.value.find((item) => item.id === moduleId)
+    if (!moduleItem || fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= moduleItem.images.length || toIndex >= moduleItem.images.length) return false
+    pushUndoSnapshot()
+    const images = [...moduleItem.images]
+    const [moved] = images.splice(fromIndex, 1)
+    images.splice(toIndex, 0, moved)
+    moduleItem.images = normalizeImageOrders(images)
+    return true
+  }
+
+  function replaceModuleImages(moduleId: string, images: ImageItem[]) {
+    const moduleItem = modules.value.find((item) => item.id === moduleId)
+    if (!moduleItem) return false
+    const normalizedImages = normalizeImageOrders(images)
+    const sameImages = moduleItem.images.length === normalizedImages.length && moduleItem.images.every((image, index) => {
+      const nextImage = normalizedImages[index]
+      return Boolean(nextImage) && image.id === nextImage.id && image.order === nextImage.order
+    })
+    if (sameImages) return true
+    pushUndoSnapshot()
+    for (const image of normalizedImages) imageRegistry.set(image.id, image)
+    moduleItem.images = normalizedImages
+    moduleRegistry.set(moduleItem.id, moduleItem)
+    imageCount.value = modules.value.reduce((sum, item) => sum + item.images.length, 0)
+    return true
+  }
+
+  function addModule(title = '') {
+    pushUndoSnapshot()
+    const nextOrder = modules.value.length + 1
+    const moduleTitle = String(title).trim() || `模块 ${nextOrder}`
+    const moduleItem: ModuleItem = {
+      id: crypto.randomUUID(),
+      order: nextOrder,
+      sourceName: moduleTitle,
+      title: moduleTitle,
+      images: [],
+    }
+    moduleRegistry.set(moduleItem.id, moduleItem)
+    modules.value = normalizeModuleOrders([...modules.value, moduleItem])
+    moduleCount.value = modules.value.length
+    imageCount.value = modules.value.reduce((sum, item) => sum + item.images.length, 0)
+    return moduleItem.id
+  }
+
+  function removeModule(moduleId: string) {
+    const moduleIndex = modules.value.findIndex((item) => item.id === moduleId)
+    if (moduleIndex < 0) return false
+    pushUndoSnapshot()
+    modules.value = normalizeModuleOrders(modules.value.filter((item) => item.id !== moduleId))
+    moduleCount.value = modules.value.length
+    imageCount.value = modules.value.reduce((sum, item) => sum + item.images.length, 0)
+    return true
   }
 
   function normalizeModuleOrders(nextModules: ModuleItem[]) {
@@ -1264,9 +1388,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       modules.value = state.modules
         .map((m: any) => {
           const existing = modules.value.find((x) => x.id === m.id)
-          return existing ? { ...existing, order: m.order, title: m.title } : null
+          const registered = moduleRegistry.get(m.id)
+          const base = existing ?? registered
+          const images = Array.isArray(m.images) ? restoreModuleImages(m.images) : base?.images ?? []
+          return base ? { ...base, order: m.order, title: m.title, images } : null
         })
-        .filter(Boolean)
+        .filter((moduleItem: ModuleItem | null): moduleItem is ModuleItem => Boolean(moduleItem))
       appliedModules.value = cloneModules(modules.value)
 
       // Restore header image
@@ -1369,6 +1496,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     updateModuleTitle,
     updateModuleOrder,
     moveModule,
+    addModule,
+    removeModule,
+    normalizeImageOrders,
+    appendModuleImages,
+    importImagesToModule,
+    removeModuleImage,
+    reorderModuleImages,
+    replaceModuleImages,
     syncSettingsToApplied,
     applySettings,
     applyPsbTemplateConfigPatch,

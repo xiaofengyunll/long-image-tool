@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -21,9 +22,10 @@ import {
   useWorkspaceContext,
 } from '../contexts/workspaceContext'
 import type { TextBoxStyle } from '../types/textBox'
+import type { ImageItem } from '../types/workspace'
+import { isSupportedImageFile, readImageDimensions } from '../utils/fileImport'
 
 const {
-  addRowCropRatioRule,
   canImportCustomFonts,
   canUseEyeDropper,
   canUsePsbImport,
@@ -39,7 +41,6 @@ const {
   editingTextBoxId,
   editorText,
   errors,
-  exportProgressDetail,
   formatPsbIssue,
   handleDecorationFileChange,
   handleFileChange,
@@ -54,9 +55,6 @@ const {
   pickSettingColor,
   psbImport,
   psbSourceName,
-  removeRowCropRatioRule,
-  rowCropPanelOpen,
-  rowCropRuleCount,
   selectedTitleFontId,
   settings,
   shapeKindOptions,
@@ -66,13 +64,198 @@ const {
   titleFontOptions,
   unavailableLocalTitleFontCount,
   useDesktopImportPicker,
-  updateRowCropRatioRule,
   updateEditingShape,
   updateEditingTextBox,
 } = useWorkspaceContext()
 
 function setEditorText(value: string) {
   editorText.value = value
+}
+
+const imageDialogOpen = ref(false)
+const imageDialogModuleId = ref<string | null>(null)
+const pendingModuleId = ref<string | null>(null)
+const draggedImage = ref<{ moduleId: string; index: number } | null>(null)
+const imageDialogDraftImages = ref<ImageItem[]>([])
+const pendingModuleTitle = ref('')
+const activeImageModule = computed(() => {
+  const existingModule = modules.value.find((moduleItem) => moduleItem.id === imageDialogModuleId.value)
+  if (existingModule) return existingModule
+  if (pendingModuleId.value && imageDialogModuleId.value === pendingModuleId.value) {
+    return { id: pendingModuleId.value, order: modules.value.length + 1, sourceName: pendingModuleTitle.value, title: pendingModuleTitle.value, images: imageDialogDraftImages.value }
+  }
+  return null
+})
+const imageDialogGridStyle = computed(() => ({
+  gridTemplateColumns: 'repeat(' + Math.max(1, settings.value.columns) + ', minmax(0, 1fr))',
+}))
+
+function openModuleImageDialog(moduleId: string) {
+  const moduleItem = modules.value.find((item) => item.id === moduleId)
+  imageDialogModuleId.value = moduleId
+  imageDialogDraftImages.value = moduleItem ? moduleItem.images.map((image) => ({ ...image })) : []
+  imageDialogOpen.value = true
+}
+
+function addModule() {
+  const moduleOrder = modules.value.length + 1
+  const moduleId = `draft-module-${crypto.randomUUID()}`
+  pendingModuleId.value = moduleId
+  pendingModuleTitle.value = `模块 ${moduleOrder}`
+  imageDialogModuleId.value = moduleId
+  imageDialogDraftImages.value = []
+  imageDialogOpen.value = true
+}
+
+function removeModule(moduleId: string) {
+  if (store.removeModule(moduleId) && imageDialogModuleId.value === moduleId) {
+    imageDialogOpen.value = false
+    imageDialogModuleId.value = null
+  }
+  if (pendingModuleId.value === moduleId) {
+    pendingModuleId.value = null
+    pendingModuleTitle.value = ''
+  }
+}
+
+function confirmImageDialog() {
+  const moduleId = imageDialogModuleId.value
+  if (moduleId && pendingModuleId.value === moduleId) {
+    const createdModuleId = store.addModule(pendingModuleTitle.value)
+    store.replaceModuleImages(createdModuleId, imageDialogDraftImages.value)
+  } else if (moduleId) {
+    store.replaceModuleImages(moduleId, imageDialogDraftImages.value)
+  }
+  pendingModuleId.value = null
+  pendingModuleTitle.value = ''
+  imageDialogOpen.value = false
+}
+
+function releaseUncommittedDraftImages() {
+  const isPendingModule = pendingModuleId.value === imageDialogModuleId.value
+  const committedImageIds = isPendingModule ? new Set<string>() : new Set(activeImageModule.value?.images.map((image) => image.id) ?? [])
+  for (const image of imageDialogDraftImages.value) {
+    if (!committedImageIds.has(image.id)) URL.revokeObjectURL(image.objectUrl)
+  }
+}
+
+function cancelImageDialog() {
+  releaseUncommittedDraftImages()
+  pendingModuleId.value = null
+  pendingModuleTitle.value = ''
+  imageDialogOpen.value = false
+  imageDialogModuleId.value = null
+  imageDialogDraftImages.value = []
+}
+
+function openModuleImagePicker(moduleId: string) {
+  document.getElementById(`module-image-input-${moduleId}`)?.click()
+}
+
+async function createDraftImages(files: FileList | File[] | null) {
+  const added: ImageItem[] = []
+  if (!files?.length) return added
+  for (const file of Array.from(files)) {
+    if (!isSupportedImageFile(file)) continue
+    const objectUrl = URL.createObjectURL(file)
+    try {
+      const dimensions = await readImageDimensions(file, objectUrl)
+      added.push({
+        id: crypto.randomUUID(),
+        order: 0,
+        name: file.name,
+        relativePath: file.name,
+        file,
+        objectUrl,
+        width: dimensions.width,
+        height: dimensions.height,
+        size: file.size,
+      })
+    } catch {
+      URL.revokeObjectURL(objectUrl)
+    }
+  }
+  return added
+}
+
+async function handleModuleImageFiles(moduleId: string, event: Event) {
+  const input = event.target as HTMLInputElement
+  const added = await createDraftImages(input.files)
+  imageDialogDraftImages.value = normalizeDraftImageOrders([...imageDialogDraftImages.value, ...added])
+  input.value = ''
+}
+
+async function handleActiveModuleImageFiles(event: Event) {
+  const moduleId = imageDialogModuleId.value
+  if (!moduleId) return
+  await handleModuleImageFiles(moduleId, event)
+}
+
+function normalizeDraftImageOrders(images: ImageItem[]) {
+  return images.map((image, index) => ({ ...image, order: index + 1 }))
+}
+
+function removeDraftImage(imageId: string) {
+  const committedImageIds = new Set(activeImageModule.value?.images.map((image) => image.id) ?? [])
+  const removedImage = imageDialogDraftImages.value.find((image) => image.id === imageId)
+  if (removedImage && !committedImageIds.has(removedImage.id)) URL.revokeObjectURL(removedImage.objectUrl)
+  imageDialogDraftImages.value = normalizeDraftImageOrders(imageDialogDraftImages.value.filter((image) => image.id !== imageId))
+}
+
+function reorderDraftImages(fromIndex: number, toIndex: number) {
+  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= imageDialogDraftImages.value.length || toIndex >= imageDialogDraftImages.value.length) return false
+  const images = [...imageDialogDraftImages.value]
+  const [moved] = images.splice(fromIndex, 1)
+  images.splice(toIndex, 0, moved)
+  imageDialogDraftImages.value = normalizeDraftImageOrders(images)
+  return true
+}
+
+function finishImageDrag() {
+  draggedImage.value = null
+  document.removeEventListener('pointermove', handleImageDragMove)
+  document.removeEventListener('pointerup', finishImageDrag)
+  document.removeEventListener('pointercancel', finishImageDrag)
+}
+
+function beginImageDrag(event: PointerEvent, moduleId: string, index: number) {
+  if ((event.target as HTMLElement).closest('button,input')) return
+  event.preventDefault()
+  draggedImage.value = { moduleId, index }
+  document.addEventListener('pointermove', handleImageDragMove)
+  document.addEventListener('pointerup', finishImageDrag, { once: true })
+  document.addEventListener('pointercancel', finishImageDrag, { once: true })
+}
+
+function beginActiveImageDrag(event: PointerEvent, index: number) {
+  const moduleId = activeImageModule.value?.id
+  if (!moduleId) return
+  beginImageDrag(event, moduleId, index)
+}
+
+function handleImageDragMove(event: PointerEvent) {
+  const dragged = draggedImage.value
+  if (!dragged) return
+  const target = document.elementFromPoint(event.clientX, event.clientY)
+  const imageItem = target instanceof Element ? target.closest<HTMLElement>('[data-module-image-index]') : null
+  if (!imageItem || imageItem.dataset.moduleId !== dragged.moduleId) return
+  const index = Number(imageItem.dataset.moduleImageIndex)
+  if (!Number.isInteger(index)) return
+  moveDraggedImageTo(dragged.moduleId, index)
+}
+
+function moveDraggedImageTo(moduleId: string, index: number) {
+  const dragged = draggedImage.value
+  if (!dragged || dragged.moduleId !== moduleId || dragged.index === index) return
+  if (reorderDraftImages(dragged.index, index)) {
+    draggedImage.value = { moduleId, index }
+  }
+}
+
+function moveActiveDraggedImageTo(index: number) {
+  const moduleId = activeImageModule.value?.id
+  if (!moduleId) return
+  moveDraggedImageTo(moduleId, index)
 }
 </script>
 
@@ -185,9 +368,14 @@ function setEditorText(value: string) {
       </section>
 
       <section class="section-block">
-        <div class="section-title">
-          <el-icon><FolderOpened /></el-icon>
-          <h2>模块管理</h2>
+        <div class="section-title module-section-title">
+          <div class="section-title__main">
+            <el-icon><FolderOpened /></el-icon>
+            <h2>模块管理</h2>
+          </div>
+          <el-button size="small" plain :icon="Plus" @click="addModule">
+            新增模块
+          </el-button>
         </div>
         <div v-if="modules.length > 0" class="module-list">
           <div v-for="moduleItem in modules" :key="moduleItem.id" class="module-editor">
@@ -202,6 +390,11 @@ function setEditorText(value: string) {
                 </el-form-item>
               </el-form>
               <p>{{ moduleItem.sourceName }} · {{ moduleItem.images.length }} 张图片</p>
+              <div class="module-editor__toolbar">
+                <el-button size="small" plain :icon="Picture" @click="openModuleImageDialog(moduleItem.id)">
+                  管理图片顺序
+                </el-button>
+              </div>
             </div>
             <div class="module-editor__actions">
               <el-button
@@ -217,6 +410,12 @@ function setEditorText(value: string) {
                 circle
                 aria-label="下移模块"
                 @click="store.moveModule(moduleItem.id, 'down')"
+              />
+              <el-button
+                :icon="Delete"
+                circle
+                aria-label="删除模块"
+                @click="removeModule(moduleItem.id)"
               />
             </div>
           </div>
@@ -267,13 +466,13 @@ function setEditorText(value: string) {
             <el-form-item label="头图后空白区域">
               <el-input-number v-model="settings.headerModuleSpacerHeight" :min="0" :max="1200" :step="1" controls-position="right" />
             </el-form-item>
-            <el-form-item label="模块与尾图间距">
-              <el-input-number v-model="settings.moduleFooterGap" :min="0" :max="200" :step="1" controls-position="right" />
-            </el-form-item>
           </div>
           <div class="form-grid">
             <el-form-item label="模块间距">
               <el-input-number v-model="settings.moduleGap" :min="0" :max="200" :step="1" controls-position="right" />
+            </el-form-item>
+            <el-form-item label="模块与尾图间距">
+              <el-input-number v-model="settings.moduleFooterGap" :min="0" :max="200" :step="1" controls-position="right" />
             </el-form-item>
           </div>
           <div class="form-grid">
@@ -564,14 +763,17 @@ function setEditorText(value: string) {
         </div>
         <el-form label-position="top" class="settings-form">
           <div class="form-grid">
+            <el-form-item label="图片宽度">
+              <el-input-number v-model="settings.imageWidth" :min="120" :max="1200" :step="1" controls-position="right" />
+            </el-form-item>
+            <el-form-item label="统一图片高度">
+              <el-input-number v-model="settings.imageHeight" :min="1" :max="5000" :step="1" step-strictly controls-position="right" />
+            </el-form-item>
             <el-form-item label="列数">
               <div style="display:flex;align-items:center;gap:8px;width:100%">
                 <el-slider style="flex:1;min-width:0;margin-right:2px" v-model="settings.columns" :min="1" :max="6" :step="1" />
                 <span style="flex-shrink:0;min-width:3ch;text-align:right;font-variant-numeric:tabular-nums">{{ settings.columns }}</span>
               </div>
-            </el-form-item>
-            <el-form-item label="图片宽度">
-              <el-input-number v-model="settings.imageWidth" :min="120" :max="1200" :step="1" controls-position="right" />
             </el-form-item>
             <el-form-item label="图片间距">
               <div style="display:flex;align-items:center;gap:8px;width:100%">
@@ -614,49 +816,6 @@ function setEditorText(value: string) {
                 />
               </el-select>
             </el-form-item>
-          </div>
-          <div class="row-crop-panel">
-            <div class="row-crop-panel__header">
-              <div class="row-crop-panel__summary">
-                <span>行级裁剪比例</span>
-                <small>已配置 {{ rowCropRuleCount }} 条特殊行</small>
-              </div>
-              <el-button
-                plain
-                size="small"
-                :icon="rowCropPanelOpen ? ArrowUp : ArrowDown"
-                @click="rowCropPanelOpen = !rowCropPanelOpen"
-              >
-                {{ rowCropPanelOpen ? '收起' : '展开' }}
-              </el-button>
-            </div>
-            <div v-if="rowCropPanelOpen" class="row-crop-panel__body">
-              <div v-for="(rule, index) in settings.rowCropRatios" :key="`${rule.row}-${index}`" class="row-crop-rule">
-                <el-form-item label="行号">
-                  <el-input-number
-                    :model-value="rule.row"
-                    :min="1"
-                    :step="1"
-                    step-strictly
-                    controls-position="right"
-                    @change="(value) => updateRowCropRatioRule(index, 'row', Number(value))"
-                  />
-                </el-form-item>
-                <el-form-item label="比例">
-                  <el-slider
-                    :model-value="rule.ratio"
-                    :min="0.1"
-                    :max="3"
-                    :step="0.05"
-                    show-input
-                    @update:model-value="(value) => updateRowCropRatioRule(index, 'ratio', Number(value))"
-                  />
-                </el-form-item>
-                <el-button :icon="Delete" circle aria-label="删除行级裁剪规则" @click="removeRowCropRatioRule(index)" />
-              </div>
-              <el-empty v-if="settings.rowCropRatios.length === 0" description="暂无特殊行" :image-size="48" />
-              <el-button class="wide-action" :icon="Plus" @click="addRowCropRatioRule">新增特殊行</el-button>
-            </div>
           </div>
         </el-form>
       </section>
@@ -931,24 +1090,104 @@ function setEditorText(value: string) {
             </template>
             <el-input-number v-model="settings.targetFileSizeMb" :min="1" :max="200" :step="1" controls-position="right" />
           </el-form-item>
+          <div class="export-target-toggle">
+            <span>导出宽度</span>
+            <el-segmented v-model="settings.exportWidthEnabled" :options="[
+              { label: '按倍率', value: false },
+              { label: '固定宽度', value: true },
+            ]" />
+          </div>
+          <el-form-item v-if="settings.exportWidthEnabled" label="导出宽度（px）">
+            <el-input-number
+              v-model="settings.exportWidth"
+              :min="100"
+              :max="10000"
+              :step="1"
+              controls-position="right"
+            />
+          </el-form-item>
           <el-form-item label="导出文件名">
             <el-input v-model="settings.exportFileName" placeholder="activity-long-image" />
           </el-form-item>
           <el-form-item label="配置文件名">
             <el-input v-model="settings.configExportFileName" placeholder="long-image-config" />
           </el-form-item>
-          <section v-if="isExporting && exportProgressDetail" class="export-progress-detail" aria-live="polite">
-            <strong>{{ exportProgressDetail.message }}</strong>
-            <span>
-              第 {{ exportProgressDetail.attempt }} / {{ exportProgressDetail.maxAttempts }} 次 ·
-              {{ exportProgressDetail.pixelRatio }}×
-              <template v-if="exportProgressDetail.jpegQuality !== null">
-                · JPG 质量 {{ exportProgressDetail.jpegQuality }}
-              </template>
-            </span>
-          </section>
         </el-form>
       </section>
     </el-scrollbar>
+    <el-dialog
+      v-model="imageDialogOpen"
+      :title="activeImageModule ? `${activeImageModule.title || activeImageModule.sourceName} · 图片顺序` : '图片顺序'"
+      width="720px"
+      append-to-body
+      destroy-on-close
+      :show-close="false"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      @closed="finishImageDrag"
+    >
+      <template v-if="activeImageModule">
+        <div class="module-image-dialog__toolbar">
+          <span>{{ imageDialogDraftImages.length }} 张图片</span>
+          <el-button size="small" plain :icon="UploadFilled" @click="openModuleImagePicker(activeImageModule.id)">
+            添加图片
+          </el-button>
+          <input
+            :id="`module-image-input-${activeImageModule.id}`"
+            class="module-image-file-input"
+            type="file"
+            accept="image/*"
+            multiple
+            @change="handleActiveModuleImageFiles"
+          />
+        </div>
+        <div class="module-image-list module-image-list--dialog" :style="imageDialogGridStyle">
+          <div
+            v-for="(image, imageIndex) in imageDialogDraftImages"
+            :key="image.id"
+            class="module-image-item"
+            :data-module-id="activeImageModule.id"
+            :data-module-image-index="imageIndex"
+            :class="{ 'module-image-item--dragging': draggedImage?.moduleId === activeImageModule.id && draggedImage.index === imageIndex }"
+            @pointerdown="(event) => beginActiveImageDrag(event, imageIndex)"
+            @pointerenter="moveActiveDraggedImageTo(imageIndex)"
+          >
+            <span class="module-image-item__handle" aria-hidden="true">☰</span>
+            <img :src="image.objectUrl" :alt="image.name" draggable="false" />
+            <span class="module-image-item__name" :title="image.relativePath || image.name">
+              {{ imageIndex + 1 }}. {{ image.name }}
+            </span>
+            <el-button
+              :icon="ArrowUp"
+              :disabled="imageIndex === 0"
+              circle
+              size="small"
+              aria-label="上移图片"
+              @click="reorderDraftImages(imageIndex, imageIndex - 1)"
+            />
+            <el-button
+              :icon="ArrowDown"
+              :disabled="imageIndex === imageDialogDraftImages.length - 1"
+              circle
+              size="small"
+              aria-label="下移图片"
+              @click="reorderDraftImages(imageIndex, imageIndex + 1)"
+            />
+            <el-button
+              :icon="Delete"
+              circle
+              size="small"
+              aria-label="删除图片"
+              @click="removeDraftImage(image.id)"
+            />
+          </div>
+          <el-empty v-if="imageDialogDraftImages.length === 0" description="暂无图片" :image-size="64" />
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="cancelImageDialog">取消</el-button>
+        <el-button type="primary" @click="confirmImageDialog">确认</el-button>
+      </template>
+    </el-dialog>
   </aside>
 </template>
